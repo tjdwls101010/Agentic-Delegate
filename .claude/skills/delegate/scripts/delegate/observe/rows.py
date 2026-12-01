@@ -5,7 +5,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from delegate.engine import adapter
+from delegate.engine import ENGINES, adapter
+from delegate.errors import Refusal
 from delegate.registry import ACTIVE, TERMINAL, reap, worker_alive
 from delegate.util import TIMINGS, iso, now, timings
 
@@ -22,8 +23,10 @@ def last_event_at(run_dir, meta):
 
 
 def load(run_dir):
-    """(meta after reaping, the engine's view of its events) for one run."""
+    """(meta after reaping, the engine's view of its events) for one run. A run of an engine this version does not drive (one a newer version recorded in the same registry) is refused with what to do."""
     meta = reap(run_dir)
+    if meta.get("engine") not in ENGINES:
+        raise Refusal(f"run {meta.get('run_id')} is a {meta.get('engine')} run, which this version of the skill does not drive; update the skill to read it", run_id=meta.get("run_id"), engine=meta.get("engine"), state=meta.get("state"))
     return meta, adapter(meta["engine"]).view(run_dir, meta)
 
 
