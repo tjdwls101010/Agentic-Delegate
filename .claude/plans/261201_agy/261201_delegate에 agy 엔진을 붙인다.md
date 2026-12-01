@@ -79,12 +79,12 @@ skill-maker 「Contrast with the default」. 빈 디렉터리에서 `claude -p -
 
 | 프로필 | argv | 경계(help에 쓸 말) |
 |---|---|---|
-| read-only | `--settings {"permissions":{"deny":["write_file(*)", …사용자 settings.json의 permissions.deny],"allow":["read_file(*)"]},"toolPermission":"proceed-in-sandbox","enableTerminalSandbox":true,"agentMode":"",…}` | 어디든 읽고(`read_file(*)` 허용 — 없으면 작업 디렉터리 밖 읽기가 조용히 거부되어 턴이 끝난다, 실측 `/etc/hosts`), 파일 편집 도구(`write_file`·`edit_file`) 거부, 셸은 샌드박스(작업 디렉터리 포함 쓰기 불가 — 허용 규칙을 넣어도 `operation not permitted` 실측, TMPDIR만, 네트워크 없음) — 테스트·빌드를 돌려 출력을 가져온다. 샌드박스 밖이 필요한 명령·웹·MCP는 조용히 거부되어 턴이 끝나고 `permission_denials`에 남는다 |
-| write | `--mode accept-edits --settings {"permissions":{"allow":["read_file(*)"]},"toolPermission":"proceed-in-sandbox","enableTerminalSandbox":true,…}` | 작업 디렉터리 편집, 셸은 같은 샌드박스(작업공간+temp 쓰기, 네트워크 없음). 작업공간 밖 편집이 막히는지는 **단계 1 프로브 ②가 정한다**(지금 근거는 `--mode accept-edits`만 준 런에서 temp 아래 경로였을 뿐이다) |
+| read-only | `--settings {"permissions":{"deny":["write_file(*)", …사용자 settings.json의 permissions.deny],"allow":["read_file(*)","write_file(<home>/.cache)"]},"toolPermission":"proceed-in-sandbox","enableTerminalSandbox":true,"agentMode":"",…}` | 어디든 읽고(`read_file(*)` 허용 — 없으면 작업 디렉터리 밖 읽기가 조용히 거부되어 턴이 끝난다, 실측 `/etc/hosts`), 파일 편집 도구(`write_file`·`edit_file`) 거부, 셸은 샌드박스(작업 디렉터리 포함 쓰기 불가 — 허용 규칙을 넣어도 `operation not permitted` 실측, TMPDIR만, 네트워크 없음) — 테스트·빌드를 돌려 출력을 가져온다. 샌드박스 밖이 필요한 명령·웹·MCP는 조용히 거부되어 턴이 끝나고 `permission_denials`에 남는다 |
+| write | `--mode accept-edits --settings {"permissions":{"allow":["read_file(*)","write_file(<home>/.cache)"]},"toolPermission":"proceed-in-sandbox","enableTerminalSandbox":true,…}` | 작업 디렉터리 편집, 셸은 같은 샌드박스(작업공간+temp 쓰기, 네트워크 없음). 작업공간 밖 편집이 막히는지는 **단계 1 프로브 ②가 정한다**(지금 근거는 `--mode accept-edits`만 준 런에서 temp 아래 경로였을 뿐이다) |
 | full | `--dangerously-skip-permissions --settings {…공통…}` | 모든 도구 호출 승인, 네트워크, 샌드박스 없음(codex full과 같음) |
 
 
-**단계 1 프로브 ①로 정해진 것(구현 기록):** `--settings`는 사용자 settings.json의 `permissions.allow`·`deny`를 키 단위로 목록째 대체한다. 그래서 read-only의 deny에는 사용자 deny 규칙을 합쳐 넣는다(그러지 않으면 사용자가 막아 둔 것을 read-only가 푼다). read-only·write에서 사용자 allow 규칙은 대체되어 프로필을 넓히지 못하고, full에서는 사용자 allow·deny가 그대로 적용된다. `profile_exceptions`는 settings.json을 읽지 못해 deny를 합칠 수 없을 때와 `allowNonWorkspaceAccess: true`(효과 미실측)만 보고한다.
+**단계 1 프로브 ①로 정해진 것(구현 기록):** `--settings`는 사용자 settings.json의 `permissions.allow`·`deny`를 키 단위로 목록째 대체한다. 그래서 read-only의 deny에는 사용자 deny 규칙을 합쳐 넣는다(그러지 않으면 사용자가 막아 둔 것을 read-only가 푼다). read-only·write에서 사용자 allow 규칙은 대체되어 프로필을 넓히지 못하고, full에서는 사용자 allow·deny가 그대로 적용된다. 샌드박스는 `write_file` allow 경로를 읽기-쓰기로 마운트하므로 두 프로필 모두 `write_file(<home>/.cache)`를 허용해 uv·pip 캐시를 쓰게 한다(claude·codex read-only와 같은 경계; 구현 기록 ⑥). `profile_exceptions`는 settings.json을 읽지 못해 deny를 합칠 수 없을 때와 `allowNonWorkspaceAccess: true`(효과 미실측)만 보고한다.
 응답의 엔진별 필드: `permission_mode`(init이 보고한 `toolPermission`), `mode_mismatch`(init이 기대와 다르거나 stderr에 "not available … continuing in the default mode"; claude처럼 표시만 하고 런을 멈추지 않는다 — SKILL.md의 기존 문장 "treat what it may do as unknown"이 agy에도 맞게), `profile_exceptions`(사용자 설정이 프로필을 넓히는 곳 — 단계 1 프로브 결과로 정함).
 
 ### 엔진 어댑터 대응 (`engine/__init__.py`의 계약을 `agy`가 채우는 법)
