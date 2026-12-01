@@ -16,10 +16,31 @@ def failed(meta):
     return meta.get("state") in TERMINAL and meta.get("state") != "completed" and not worker_alive(meta) and not meta.get("stop_requested")
 
 
+def keys(item):
+    """What identifies an attention item that names messages (a turn that ended unanswered): its reason with each message; None for one that names none (a stall, a retry), whose reason alone says it."""
+    return {f"{item['reason']}:{u}" for u in item["uuids"]} if item.get("uuids") else None
+
+
+def claim(run_dir, meta, items):
+    """The items of `items` that no wait has reported yet, marked reported on the run in the same step under its lock, so of two waits under way at once only one returns each — and a wait that returns an item always marked it."""
+    wanted = set().union(*(keys(a) for a in items))
+    if not wanted - set(meta.get("attention_reported") or []):
+        return []
+    won = set()
+
+    def mark(m):
+        done = set(m.get("attention_reported") or [])
+        won.update(wanted - done)
+        m["attention_reported"] = sorted(done | wanted)
+
+    update_meta(run_dir, mark)
+    return [a for a in items if keys(a) & won]
+
+
 def wait(run_dirs, timeout=None):
     """Block until every run in `run_dirs` has ended, a new attention appears on any of them, one of several ends in failure, or `timeout` seconds pass. Returns (reason, {run_dir: [attention…]}) with reason `ended`, `attention`, `member_failed` or `timeout`.
 
-    Attention already present when the wait begins does not end it, so waiting again waits for something new; in a wait on several runs, an ended run's attention no wait has reported yet ends it once; a stall counts afresh from the start of the wait. A failure ends a wait on several runs at once, since the others may be worth stopping or redirecting while they still run (a group whose codex member ran out of its limit) — each failure once: a wait that returns for it marks it reported on the run, so a failure that came between two waits, or before the first, is still returned by the next one, and none is returned twice, even by two waits under way at once."""
+    Attention already present when the wait begins does not end it, so waiting again waits for something new; in a wait on several runs, attention that names messages (a turn that ended unanswered) ends it once per message, live or ended, even when it came before the wait began, and never twice even for two waits under way at once; a stall counts afresh from the start of the wait. A failure ends a wait on several runs at once, since the others may be worth stopping or redirecting while they still run (a group whose codex member ran out of its limit) — each failure once: a wait that returns for it marks it reported on the run, so a failure that came between two waits, or before the first, is still returned by the next one, and none is returned twice, even by two waits under way at once."""
     t = timings()
     began = now()
     seen, failed_before = {}, set()
@@ -42,24 +63,17 @@ def wait(run_dirs, timeout=None):
             current = attention(meta, v, last_event_at(d, meta), at, since=began)
             reasons = {a["reason"] for a in current}
             seen[d] &= reasons
-            if meta.get("state") not in TERMINAL:
-                new = [a for a in current if a["reason"] not in seen[d]]
-                if new:
-                    fresh[d] = new
-            elif len(run_dirs) > 1 and reasons - set(meta.get("attention_reported") or []):
-                # An ended member's attention ends a wait on several — its others may be worth redirecting — once, like a failure: agy shows a turn an auto-denial ended only once the member has ended, often before the wait began.
-                claimed = []
-                update_meta(d, lambda m: claimed.extend(r for r in sorted(reasons) if r not in (m.get("attention_reported") or [])) or m.__setitem__("attention_reported", sorted(set(m.get("attention_reported") or []) | reasons)))
-                if claimed:
-                    fresh[d] = [a for a in current if a["reason"] in claimed]
+            many = len(run_dirs) > 1
+            # In a wait on several runs, attention that names messages is reported once per message, by whichever wait claims it first; the rest keeps the one-run rule: new since the wait began.
+            new = [a for a in current if not (many and keys(a)) and a["reason"] not in seen[d]] if meta.get("state") not in TERMINAL else []
+            tracked = [a for a in current if many and keys(a)]
+            if tracked:
+                new += claim(d, meta, tracked)
+            if new:
+                fresh[d] = new
         if ended:
             return "ended", {}
         if fresh:
-            if len(run_dirs) > 1:
-                # Reported now, whichever way it was seen: a member that ends later must not report it again (`attention_reported`).
-                for d, items in fresh.items():
-                    reasons = {a["reason"] for a in items}
-                    update_meta(d, lambda m, reasons=reasons: m.__setitem__("attention_reported", sorted(set(m.get("attention_reported") or []) | reasons)))
             return "attention", fresh
         if newly_failed and len(run_dirs) > 1:
             claimed = []
