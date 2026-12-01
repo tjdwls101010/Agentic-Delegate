@@ -72,8 +72,8 @@ class NamedThingsExist(unittest.TestCase):
         _, text = frontmatter()
         help_text = all_help()
         body = text.split("\n---\n", 1)[1]
-        # Flags in a span that runs claude itself (`claude --resume …`) are Claude Code's, not this CLI's.
-        spans = [c for c in re.findall(r"`([^`]+)`", body) if not c.startswith("claude ")]
+        # Flags in a span that runs an engine's own CLI (`claude --resume …`, `agy --conversation …`) are that CLI's, not this one's.
+        spans = [c for c in re.findall(r"`([^`]+)`", body) if not c.startswith(("claude ", "agy "))]
         flags = {f for c in spans for f in re.findall(r"(?<![\w-])(--[a-z][a-z-]+)", c)}
         self.assertTrue(flags, "SKILL.md names no flag at all")
         missing = sorted(f for f in flags if f not in help_text)
