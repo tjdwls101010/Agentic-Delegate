@@ -113,6 +113,20 @@ class GroupWaitPerMessage(Sandbox):
         self.assertEqual(third["returned_because"], "timeout")
         self.cli_json("stop", "--group", "two")
 
+class SingleRunWaitPerMessage(Sandbox):
+    def test_a_second_blocked_turn_wakes_a_second_wait_on_the_run(self):
+        """PR② re-review: a single-run wait compares the messages attention names with those named when it began, not the reason alone."""
+        self.env["DELEGATE_TEST_TIMINGS"] = json.dumps({**FAST_TIMINGS, "stall": 60})
+        out = self.agy("start", "a [[fake:sleep:2]] [[fake:soft_deny]]")
+        self.cli_json("send", out["run_id"], "b [[fake:sleep:6]] [[fake:soft_deny]]")
+        third = self.cli_json("send", out["run_id"], "c [[fake:sleep:40]]")
+        first = json.loads(self.cli("result", "--run", out["run_id"], "--wait", "--wait-timeout", "20", timeout=60).stdout.split("\n", 1)[0])
+        self.assertEqual(first["returned_because"], "attention")
+        second = json.loads(self.cli("result", "--run", out["run_id"], "--wait", "--wait-timeout", "20", timeout=60).stdout.split("\n", 1)[0])
+        self.assertEqual(second["returned_because"], "attention", "the second blocked turn is new")
+        self.cli_json("stop", "--run", out["run_id"])
+
+
 class SlashCommandsOff(Sandbox):
     def test_every_session_turns_them_off(self):
         argv = engine("delegate.agy_cli").build_argv({"profile": "write", "model": "m", "effort": None}, home="/h")

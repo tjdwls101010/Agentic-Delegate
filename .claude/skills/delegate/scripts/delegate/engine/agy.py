@@ -212,7 +212,9 @@ def send(run_dir, meta, message, *, interrupt, runs_dir):
     if meta.get("state") in TERMINAL or not meta.get("stdin_open") or not supervisor_alive(meta):
         raise Refusal(f"run {run_id} is {meta.get('state')} and no longer reads messages", run_id=run_id, state=meta.get("state"), **send_instead(run_id, meta, runs_dir))
     if interrupt:
-        raise Refusal(f"run {run_id} is an agy run, which cannot end a turn for a message", run_id=run_id, state=meta.get("state"), instead=invocation("result", "--run", run_id, "--wait", *extra), **{"or": f"{invocation('stop', '--run', run_id, *extra)}, then {invocation('resume', run_id, '<message>', *extra)}"}, why="agy runs a message only after the turn under way ends; send it without --interrupt to have it run next, or stop the turn (the conversation stays resumable) and resume with it")
+        # Stop-then-resume needs the conversation id, which agy names only at its init.
+        way = {"or": f"{invocation('stop', '--run', run_id, *extra)}, then {invocation('resume', run_id, '<message>', *extra)}"} if meta.get("native_id") else {}
+        raise Refusal(f"run {run_id} is an agy run, which cannot end a turn for a message", run_id=run_id, state=meta.get("state"), instead=invocation("result", "--run", run_id, "--wait", *extra), **way, why="agy runs a message only after the turn under way ends; send it without --interrupt to have it run next, or stop the turn (the conversation stays resumable) and resume with it")
     if meta.get("state") in TERMINAL or not meta.get("stdin_open") or not supervisor_alive(meta):
         raise Refusal(f"run {run_id} is {meta.get('state')} and no longer reads messages", run_id=run_id, state=meta.get("state"), **send_instead(run_id, meta, runs_dir))
     uid = str(uuidlib.uuid4())
