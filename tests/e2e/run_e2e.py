@@ -88,7 +88,7 @@ def setup(out, scenario, variant):
         subprocess.run(["git", "-C", str(repo), *args], check=True)
     state = out / "fakes"
     state.mkdir()
-    env = {**os.environ, "PATH": os.pathsep.join([str(SUPPORT / "fake_claude"), str(SUPPORT / "fake_codex"), os.environ["PATH"]]), "FAKE_CLAUDE_STATE": str(state / "claude"), "FAKE_CLAUDE_FIXTURES": str(SUPPORT / "fixtures" / "claude"), "CODEX_HOME": str(state / "codex-home"), "FAKE_CODEX_ARGV_LOG": str(state / "codex-argv.jsonl"), **FAKES[scenario]}
+    env = {**os.environ, "PATH": os.pathsep.join([str(SUPPORT / "fake_claude"), str(SUPPORT / "fake_codex"), str(SUPPORT / "fake_agy"), os.environ["PATH"]]), "FAKE_AGY_STATE": str(state / "agy"), "FAKE_AGY_FIXTURES": str(SUPPORT / "fixtures" / "agy"), "FAKE_CLAUDE_STATE": str(state / "claude"), "FAKE_CLAUDE_FIXTURES": str(SUPPORT / "fixtures" / "claude"), "CODEX_HOME": str(state / "codex-home"), "FAKE_CODEX_ARGV_LOG": str(state / "codex-argv.jsonl"), **FAKES[scenario]}
     (state / "codex-home").mkdir()
     settings = out / "settings.json"
     settings.write_text(json.dumps({"sandbox": {"enabled": True, "allowUnsandboxedCommands": False, "autoAllowBashIfSandboxed": True, "excludedCommands": ["uv run *cli.py*"]}}))

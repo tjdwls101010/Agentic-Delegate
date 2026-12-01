@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+"""A stand-in for the Antigravity CLI (`agy`), first on PATH in tests.
+
+It records every session (argv, cwd, environment, the stdin messages it read) under $FAKE_AGY_STATE/calls/ and every `models` and `-p /usage` call under $FAKE_AGY_STATE/queries/. It answers `--input-format stream-json` sessions with events whose shapes are copied from the real captures in $FAKE_AGY_FIXTURES (tests/support/fixtures/agy): each message read on stdin is one turn ending in one `result`, and the session exits 0 once stdin closes. What a turn does is chosen by markers in the message text, `[[fake:<name>]]` or `[[fake:<name>:<arg>]]`:
+
+  reply:TEXT        answer with TEXT (default: "ok: " and the message's last line)
+  sleep:N           a run_command step that runs N seconds before the answer
+  silent:N          N seconds with no output before answering
+  write:PATH        a write_file step that creates PATH (relative to cwd) with "x"
+  edit:PATH         an edit_file step that appends "y" to PATH
+  deny_write:PATH   a write_file step a deny rule refuses (an ERROR step); the turn goes on
+  soft_deny         a run_command step auto-denied for want of approval: the turn ends there, SUCCESS with no answer, `denied_actions`, and agy's stderr line
+  schema[:JSON]     a `finish` step and `structured_output` JSON (default {"answer": 42}); needs --json-schema
+  error[:STALE]     the turn ends with an ERROR result "boom", and the session exits 1; its `response` carries STALE (default: the previous turn's answer), as the ERROR result that ends a session was captured carrying an earlier answer
+  waiting           the turn ends with a WAITING result
+  linger:N          after stdin closes, stay alive N seconds as agy does for a background task
+  ignore_sigint     sit through SIGINT
+
+A model named in $FAKE_AGY_BAD_MODELS (comma-separated; default "no-such-model") gets the captured bad-model result with no init, and exit 1. SIGINT ends the turn with the captured interrupted result and exit 1. A message starting with `/` while --disable-slash-commands is absent ends the session with an ERROR result carrying the previous turn's answer, and exit 2.
+
+`agy models` prints $FAKE_AGY_MODELS_FILE or models.txt ($FAKE_AGY_MODELS=fail exits 1). `agy -p /usage --output-format json` prints $FAKE_AGY_USAGE_FILE or usage.json ($FAKE_AGY_USAGE=fail exits 1, =auth prints the sign-in prompt and waits; $FAKE_AGY_USAGE_EXIT sets the exit code after printing). `agy --version` prints $FAKE_AGY_VERSION (default 1.5.20).
+"""
+
+import copy
+import json
+import os
+import re
+import signal
+import sys
+import threading
+import time
+import uuid as uuidlib
+from pathlib import Path
+
+STATE = Path(os.environ.get("FAKE_AGY_STATE", "/tmp/fake-agy-state"))
+FIXTURES = Path(os.environ.get("FAKE_AGY_FIXTURES", Path(__file__).resolve().parent.parent / "fixtures" / "agy"))
+MARK = re.compile(r"\[\[fake:([a-z_]+)(?::([^\]]*))?\]\]")
+
+
+def fixture_events(name):
+    return [json.loads(l) for l in (FIXTURES / name).read_text().splitlines() if l.strip()]
+
+
+def first(name, pred):
+    return copy.deepcopy(next(e for e in fixture_events(name) if pred(e)))
+
+
+def step(e):
+    return e.get("step_update") or {}
+
+
+# Templates, each a real event of the captures.
+T_INIT = first("simple.jsonl", lambda e: e["event"] == "init")
+T_USER = first("simple.jsonl", lambda e: step(e).get("step_type") == "user_input")
+T_TEXT_ACTIVE = first("simple.jsonl", lambda e: step(e).get("step_type") == "agent_response" and step(e).get("state") == "ACTIVE")
+T_TEXT_DONE = first("simple.jsonl", lambda e: step(e).get("step_type") == "agent_response" and step(e).get("state") == "DONE")
+T_READ_ACTIVE = first("simple.jsonl", lambda e: step(e).get("tool_name") == "read_file" and step(e).get("state") == "ACTIVE")
+T_CMD_ACTIVE = first("write.jsonl", lambda e: step(e).get("tool_name") == "run_command" and step(e).get("state") == "ACTIVE")
+T_CMD_DONE = first("write.jsonl", lambda e: step(e).get("tool_name") == "run_command" and step(e).get("state") == "DONE")
+T_WRITE_DONE = first("write.jsonl", lambda e: step(e).get("tool_name") == "write_file" and step(e).get("state") == "DONE")
+T_EDIT_DONE = first("edit_then_soft_deny.jsonl", lambda e: step(e).get("tool_name") == "edit_file" and step(e).get("state") == "DONE")
+T_DENY_RULE = first("readonly.jsonl", lambda e: step(e).get("tool_name") == "write_file" and step(e).get("state") == "ERROR")
+T_SOFT_STEP = first("soft_deny.jsonl", lambda e: step(e).get("state") == "ERROR")
+T_SOFT_RESULT = first("soft_deny.jsonl", lambda e: e["event"] == "result")
+T_FINISH = first("schema.jsonl", lambda e: step(e).get("step_type") == "finish")
+T_RESULT = first("simple.jsonl", lambda e: e["event"] == "result")
+T_SCHEMA_RESULT = first("schema.jsonl", lambda e: e["event"] == "result")
+T_INTERRUPTED = first("sigint.jsonl", lambda e: e["event"] == "result")
+T_BAD_MODEL = first("bad_model.jsonl", lambda e: e["event"] == "result")
+SOFT_STDERR = (FIXTURES / "soft_deny.stderr").read_text()
+
+out_lock = threading.Lock()
+
+
+def emit(e):
+    with out_lock:
+        sys.stdout.write(json.dumps(e, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+
+
+def arg(argv, flag):
+    return argv[argv.index(flag) + 1] if flag in argv and argv.index(flag) + 1 < len(argv) else None
+
+
+def write_json(path, obj):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(obj))
+    os.replace(tmp, path)
+
+
+def query(kind):
+    write_json(STATE / "queries" / f"{time.time_ns()}-{kind}.json", {"kind": kind, "env": {k: os.environ.get(k) for k in ("HOME", "DELEGATE_RUN")}})
+
+
+def main():
+    argv = sys.argv[1:]
+    if argv == ["--version"]:
+        print(os.environ.get("FAKE_AGY_VERSION", "1.5.20"))
+        return 0
+    if argv[:1] == ["models"]:
+        query("models")
+        if os.environ.get("FAKE_AGY_MODELS") == "fail":
+            sys.stderr.write("models: failed to reach the language server\n")
+            return 1
+        sys.stdout.write(Path(os.environ.get("FAKE_AGY_MODELS_FILE") or FIXTURES / "models.txt").read_text())
+        return 0
+    if "/usage" in argv:
+        query("usage")
+        how = os.environ.get("FAKE_AGY_USAGE")
+        if how == "fail":
+            sys.stderr.write("usage: failed\n")
+            return 1
+        if how == "auth":
+            sys.stdout.write("Authentication required. Please visit the URL to log in:\n  https://accounts.example.com/o/oauth2/auth?x\n")
+            sys.stdout.flush()
+            time.sleep(60)
+            return 1
+        sys.stdout.write(Path(os.environ.get("FAKE_AGY_USAGE_FILE") or FIXTURES / "usage.json").read_text())
+        return int(os.environ.get("FAKE_AGY_USAGE_EXIT", "0"))
+    if arg(argv, "--input-format") != "stream-json":
+        sys.stderr.write(f"fake agy: unsupported call {argv}\n")
+        return 2
+    return session(argv)
+
+
+def session(argv):
+    cwd = os.getcwd()
+    model = arg(argv, "--model")
+    cid = arg(argv, "--conversation") or str(uuidlib.uuid4())
+    record = {"argv": argv, "cwd": cwd, "env": dict(os.environ), "pid": os.getpid(), "messages": [], "started": time.time()}
+    record_path = STATE / "calls" / f"{time.time_ns()}-{os.getpid()}.json"
+    write_json(record_path, record)
+    turns_path = STATE / "conversations" / f"{cid}.json"
+    turns = json.loads(turns_path.read_text())["turns"] if turns_path.exists() else 0
+    bad = [m for m in (os.environ.get("FAKE_AGY_BAD_MODELS") or "no-such-model").split(",") if m]
+    if model in bad:
+        time.sleep(0.2)
+        emit(T_BAD_MODEL)
+        sys.stderr.write("error: " + T_BAD_MODEL["result"]["error"] + "\n")
+        return 1
+    settings = json.loads(arg(argv, "--settings") or "{}")
+    mode = "always-proceed" if "--dangerously-skip-permissions" in argv else settings.get("toolPermission") or "request-review"
+    schema = arg(argv, "--json-schema")
+    slash_off = "--disable-slash-commands" in argv
+    state = {"interrupted": False, "ignore_sigint": False, "index": 0, "last_answer": "", "turns": turns}
+
+    def on_int(_s, _f):
+        if state["ignore_sigint"]:
+            return
+        state["interrupted"] = True
+        if not state.get("in_turn"):
+            # Between turns nothing is running to stop: the session ends as an interrupted turn would.
+            emit(result(T_INTERRUPTED))
+            os._exit(1)
+
+    signal.signal(signal.SIGINT, on_int)
+    time.sleep(float(os.environ.get("FAKE_AGY_INIT_DELAY", "0.3")))
+    init = copy.deepcopy(T_INIT)
+    init["conversation_id"] = cid
+    init["init"].update({"cwd": cwd, "permission_mode": mode})
+    if model:
+        init["init"]["model"] = model
+    else:
+        init["init"].pop("model", None)
+    if schema:
+        init["init"]["json_schema"] = schema
+    emit(init)
+
+    def step_event(template, **fields):
+        e = copy.deepcopy(template)
+        s = e["step_update"]
+        s["conversation_id"] = cid
+        s["step_index"] = state["index"]
+        s.update(fields)
+        return e
+
+    def tool(template, name, params, **fields):
+        e = step_event(template, **fields)
+        info = e["step_update"].setdefault("tool_info", {})
+        info["parameters"] = params
+        e["step_update"]["tool_name"] = name
+        info["name"] = name
+        return e
+
+    def result(template, **fields):
+        e = copy.deepcopy(template)
+        e["result"]["conversation_id"] = cid
+        e["result"]["num_turns"] = state["turns"]
+        e["result"].update(fields)
+        return e
+
+    def wait(seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            if state["interrupted"]:
+                return False
+            time.sleep(0.05)
+        return not state["interrupted"]
+
+    def interrupted():
+        emit(result(T_INTERRUPTED))
+        sys.stderr.write("error: interrupted\n")
+        sys.stderr.flush()
+        return 1
+
+    linger = 0.0
+    for raw in sys.stdin:
+        if not raw.strip():
+            continue
+        msg = json.loads(raw)
+        text = msg["message"]["content"]
+        if isinstance(text, list):
+            text = "".join(b.get("text", "") for b in text)
+        record["messages"].append(text)
+        write_json(record_path, record)
+        marks = {m.group(1): (m.group(2) if m.group(2) is not None else True) for m in MARK.finditer(text)}
+        state["ignore_sigint"] = bool(marks.get("ignore_sigint")) or state["ignore_sigint"]
+        if marks.get("linger"):
+            linger = float(marks["linger"])
+        if text.startswith("/") and not slash_off:
+            emit(result(T_RESULT, status="ERROR", response=state["last_answer"], error=f"{text.split()[0]} is answered by the CLI itself and is unavailable with --input-format stream-json"))
+            return 2
+        state["in_turn"] = True
+        state["turns"] += 1
+        write_json(turns_path, {"turns": state["turns"]})
+        emit(step_event(T_USER))
+        state["index"] += 1
+        if marks.get("silent") and not wait(float(marks["silent"])):
+            return interrupted()
+        if marks.get("sleep"):
+            emit(tool(T_CMD_ACTIVE, "run_command", {"CommandLine": f"sleep {marks['sleep']}"}))
+            if not wait(float(marks["sleep"])):
+                return interrupted()
+            emit(tool(T_CMD_DONE, "run_command", {"CommandLine": f"sleep {marks['sleep']}"}, tool_info={"name": "run_command", "parameters": {}, "output": "Command exited with code 0.\n\nNo output from the command."}))
+            state["index"] += 1
+        if marks.get("write"):
+            path = Path(cwd) / marks["write"]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("x")
+            emit(tool(T_WRITE_DONE, "write_file", {"Path": str(path)}))
+            state["index"] += 1
+        if marks.get("edit"):
+            path = Path(cwd) / marks["edit"]
+            with open(path, "a") as f:
+                f.write("y")
+            emit(tool(T_EDIT_DONE, "edit_file", {"Path": str(path)}))
+            state["index"] += 1
+        if marks.get("deny_write"):
+            path = str(Path(cwd) / marks["deny_write"])
+            e = tool(T_DENY_RULE, "write_file", {"Path": path})
+            e["step_update"]["tool_info"]["error"]["message"] = f'permission check failed for write_file "{path}": Permission denied for write_file({path}). Matches user-configured deny rule.'
+            emit(e)
+            state["index"] += 1
+        if marks.get("soft_deny"):
+            emit(step_event(T_SOFT_STEP))
+            emit(result(T_SOFT_RESULT))
+            sys.stderr.write(SOFT_STDERR)
+            sys.stderr.flush()
+            state["in_turn"] = False
+            continue
+        if marks.get("error"):
+            emit(result(T_RESULT, status="ERROR", response=marks["error"] if isinstance(marks["error"], str) else state["last_answer"], error="boom"))
+            return 1
+        if marks.get("waiting"):
+            emit(result(T_RESULT, status="WAITING", response=""))
+            state["in_turn"] = False
+            continue
+        answer = marks["reply"] if isinstance(marks.get("reply"), str) else "ok: " + text.strip().splitlines()[-1][:200]
+        emit(step_event(T_TEXT_ACTIVE, text_delta=answer))
+        emit(step_event(T_TEXT_DONE, text_delta="\n"))
+        state["index"] += 1
+        if schema:
+            emit(step_event(T_FINISH))
+            structured = json.loads(marks["schema"]) if isinstance(marks.get("schema"), str) else {"answer": 42}
+            emit(result(T_SCHEMA_RESULT, response=json.dumps(structured) + "\n", structured_output=structured, json_schema=schema))
+        else:
+            emit(result(T_RESULT, response=answer + "\n"))
+        state["last_answer"] = answer + "\n"
+        state["in_turn"] = False
+        if state["interrupted"]:
+            return interrupted()
+    if linger:
+        sys.stderr.write("root agent idle; waiting for 1 background task(s) to finish\n")
+        sys.stderr.flush()
+        if not wait(linger):
+            return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

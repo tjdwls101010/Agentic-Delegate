@@ -44,8 +44,8 @@ class Frontmatter(unittest.TestCase):
         self.assertFalse((SKILL_DIR / "references").exists())
 
 
-# Model names as the engines spell them: the aliases `claude -p /model` offers and the families behind them. The skill names none of them, so a model's release never makes its text stale; `models` reads them at run time.
-MODEL_NAMES = re.compile(r"(?i)\b(sonnet|opus|haiku|fable)\b|claude-(sonnet|opus|haiku|fable)-|\bgpt-\d")
+# Model names as the engines spell them: the aliases `claude -p /model` offers and the families behind them, and the slugs and family names `agy models` lists. The skill names none of them, so a model's release never makes its text stale; `models` reads them at run time. "Gemini" alone is a family the engine description may name; a slug or a member's name is a model.
+MODEL_NAMES = re.compile(r"(?i)\b(sonnet|opus|haiku|fable)\b|claude-(sonnet|opus|haiku|fable)-|\bgpt-\d|\bgemini-(\d|pro-)|\bgemini \d|\b(neon|carbon|hydrogen|argon)\b")
 
 
 class NoModelNames(unittest.TestCase):
@@ -61,9 +61,10 @@ class NoModelNames(unittest.TestCase):
         self.assertEqual(found, [])
 
     def test_the_check_catches_a_model_name(self):
-        for text in ("--model opus", "default sonnet", "claude-haiku-5-5", "Fable", "gpt-6.2-sol"):
+        for text in ("--model opus", "default sonnet", "claude-haiku-5-5", "Fable", "gpt-6.2-sol", "gemini-4-neon", "Gemini 4 Hydrogen", "gemini-pro-orchestrator", "Orchestrator (Argon)"):
             self.assertTrue(MODEL_NAMES.search(text), text)
         self.assertIsNone(MODEL_NAMES.search("opuscule"))
+        self.assertIsNone(MODEL_NAMES.search("~/.gemini/antigravity-cli and Gemini models"))
 
 
 class NamedThingsExist(unittest.TestCase):

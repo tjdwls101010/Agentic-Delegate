@@ -7,7 +7,7 @@ import json
 import subprocess
 import sys
 
-from support.harness import CLAUDE_RUN, CODEX_RUN, ENTRY, Sandbox, engine, git
+from support.harness import CLAUDE_RUN, CODEX_RUN, ENTRY, FAST_TIMINGS, Sandbox, engine, git
 
 
 class MixedGroup(Sandbox):
@@ -208,3 +208,18 @@ class OverlapsAcrossRepositories(Sandbox):
         proc = self.cli("result", "--group", "ov", timeout=120)
         header = json.loads(proc.stdout.split("\n", 1)[0])
         self.assertEqual(sorted(header["overlaps"].values()), [[1, 2], [3, 4]], header["overlaps"])
+
+
+class EndedMemberAttention(Sandbox):
+    """PR① re-review: a group wait reports a member's attention once, whether it first saw it while the member ran or after it ended."""
+
+    def test_the_same_attention_does_not_wake_a_second_wait(self):
+        import json as _json
+
+        self.env["DELEGATE_TEST_TIMINGS"] = _json.dumps({**FAST_TIMINGS, "stall": 60, "idle_grace": 3})
+        self.cli_json("batch", "--group", "once", *CLAUDE_RUN, "--task", "a [[fake:hook_slow:4]] [[fake:silent0]] [[fake:linger:8]]", "--task", "b [[fake:sleep:30]]")
+        first = _json.loads(self.cli("result", "--group", "once", "--wait", "--wait-timeout", "20", timeout=60).stdout.split("\n", 1)[0])
+        self.assertEqual(first["returned_because"], "attention")
+        second = _json.loads(self.cli("result", "--group", "once", "--wait", "--wait-timeout", "6", timeout=60).stdout.split("\n", 1)[0])
+        self.assertEqual(second["returned_because"], "timeout", second.get("attention"))
+        self.cli_json("stop", "--group", "once")

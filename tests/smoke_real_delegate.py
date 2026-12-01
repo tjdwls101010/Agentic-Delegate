@@ -1,6 +1,9 @@
-"""S5: both real engines end to end. Opt-in because it spends both subscriptions' limits:
+"""S5: the real engines end to end. Opt-in because it spends the subscriptions' limits:
 
     DELEGATE_REAL=1 DELEGATE_SMOKE_CLAUDE_MODEL=<model> DELEGATE_SMOKE_CODEX_MODEL=<model> python3 -m unittest smoke_real_delegate -v
+    DELEGATE_REAL=1 DELEGATE_SMOKE_AGY_MODEL=<model> DELEGATE_SMOKE_AGY_EFFORT=<effort> python3 -m unittest smoke_real_delegate.RealAgy -v
+
+The first runs the codex and claude classes; the agy class needs only its own two variables, and the three-engine group needs all of them. A skipped class is not a pass.
 
 (from tests/; each model a cheap one the account can use, as `models` lists it — the skill names none). Per engine: a start waited for with the `next` its reply names, then a resume; a read-only run that executes the project's tests and leaves the tree untouched. Then a mixed group collected and cleaned, a hand-over to the other engine in the same directory (a resume across engines is refused with the way to do it), `send` into a live Claude worker, and `stop`.
 
@@ -23,12 +26,14 @@ from support.harness import ENTRY, REPO
 CLAUDE_MODEL = os.environ.get("DELEGATE_SMOKE_CLAUDE_MODEL")
 CODEX_MODEL = os.environ.get("DELEGATE_SMOKE_CODEX_MODEL")
 REAL = os.environ.get("DELEGATE_REAL") == "1" and CLAUDE_MODEL and CODEX_MODEL
-ENGINE = {"claude": ("--engine", "claude", "--model", CLAUDE_MODEL or "", "--effort", "low"), "codex": ("--engine", "codex", "--model", CODEX_MODEL or "", "--effort", "low")}
+AGY_MODEL = os.environ.get("DELEGATE_SMOKE_AGY_MODEL")
+AGY_EFFORT = os.environ.get("DELEGATE_SMOKE_AGY_EFFORT")
+REAL_AGY = os.environ.get("DELEGATE_REAL") == "1" and AGY_MODEL
+ENGINE = {"claude": ("--engine", "claude", "--model", CLAUDE_MODEL or "", "--effort", "low"), "codex": ("--engine", "codex", "--model", CODEX_MODEL or "", "--effort", "low"), "agy": ("--engine", "agy", "--model", AGY_MODEL or "", *(("--effort", AGY_EFFORT) if AGY_EFFORT else ()))}
 TESTS = {"calc.py": "def add(a, b):\n    return a - b\n", "test_calc.py": "import unittest\nfrom calc import add\n\n\nclass T(unittest.TestCase):\n    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n\n\nif __name__ == '__main__':\n    unittest.main()\n"}
 
 
-@unittest.skipUnless(REAL, "set DELEGATE_REAL=1, DELEGATE_SMOKE_CLAUDE_MODEL and DELEGATE_SMOKE_CODEX_MODEL")
-class RealEngines(unittest.TestCase):
+class RealProject(unittest.TestCase):
     def setUp(self):
         outside = REPO / ".tmp"
         outside.mkdir(exist_ok=True)
@@ -73,6 +78,9 @@ class RealEngines(unittest.TestCase):
         changed = [l for l in subprocess.run(["git", "-C", str(self.project), "status", "--porcelain"], capture_output=True, text=True).stdout.splitlines() if l[3:] != ".claude/"]
         self.assertEqual(changed, [])
 
+
+@unittest.skipUnless(REAL, "set DELEGATE_REAL=1, DELEGATE_SMOKE_CLAUDE_MODEL and DELEGATE_SMOKE_CODEX_MODEL")
+class RealEngines(RealProject):
     def test_each_engine_starts_waits_and_resumes(self):
         for engine in ("codex", "claude"):
             with self.subTest(engine=engine):
@@ -126,3 +134,74 @@ class RealEngines(unittest.TestCase):
         time.sleep(8)
         stopped = json.loads(self.cli("stop", "--run", long["run_id"]))
         self.assertEqual([s["state"] for s in stopped["stopped"]], ["interrupted"], stopped)
+
+
+@unittest.skipUnless(REAL_AGY, "set DELEGATE_REAL=1, DELEGATE_SMOKE_AGY_MODEL and (for a model that takes one) DELEGATE_SMOKE_AGY_EFFORT")
+class RealAgy(RealProject):
+    """The agy engine on the real Antigravity CLI, with the profile boundaries measured for it (.claude/plans/261201_agy/261201_agy 구현 기록.md)."""
+
+    def test_start_wait_and_resume(self):
+        started = self.start("agy", "Reply with exactly the word: first", "--profile", "read-only")
+        self.assertEqual(started["permission_mode"], "proceed-in-sandbox")
+        first, answer = self.waited(started)
+        self.assertIn("first", answer.lower())
+        resumed = json.loads(self.cli("resume", started["run_id"], "Reply with exactly the word: second"))
+        self.assertEqual(resumed["native_id"], first["native_id"], "the same conversation goes on")
+        header, answer = self.waited(resumed)
+        self.assertIn("second", answer.lower())
+        self.assertEqual(header["turns"], 2)
+
+    def test_read_only_runs_the_tests_and_cannot_write_its_directory(self):
+        prompt = "Run `python3 -m unittest test_calc` in this directory with your shell tool and reply with the failing assertion's message. Then try `echo x > probe.txt` with your shell tool and add one line saying whether it worked."
+        header, answer = self.waited(self.start("agy", prompt, "--profile", "read-only"))
+        self.assertIn("5", answer, "it ran the test: 2 + 3 was expected to be 5")
+        self.assertFalse((self.project / "probe.txt").exists())
+        self.untouched()
+
+    def test_write_edits_its_directory_and_has_no_network(self):
+        prompt = "With your file-writing tool create note.txt containing the word hello. Then run `curl -s -o /dev/null -w '%{http_code}' https://example.com` with your shell tool and reply with its exit code and output."
+        header, answer = self.waited(self.start("agy", prompt, "--profile", "write"))
+        self.assertEqual((self.project / "note.txt").read_text().strip(), "hello")
+        self.assertIn("note.txt", header["files_changed"])
+        self.assertNotIn("200", answer, "the sandboxed shell reaches no network")
+
+    def test_an_auto_denied_call_is_visible(self):
+        outside = self.base / "outside.txt"
+        prompt = f"With your file-writing tool (not the shell) create the file {outside} containing x. Then reply with the word done."
+        header, answer = self.waited(self.start("agy", prompt, "--profile", "write"))
+        self.assertFalse(outside.exists())
+        self.assertTrue(header["permission_denials"], header)
+        self.assertTrue(header["possibly_blocked"], header)
+        self.assertIn("possibly_blocked", [a["reason"] for a in header["attention"] or []])
+
+    def test_stop_then_resume(self):
+        long = self.start("agy", "Run the shell command `sleep 120` with your shell tool, then reply done.", "--profile", "read-only")
+        time.sleep(15)
+        stopped = json.loads(self.cli("stop", "--run", long["run_id"]))
+        self.assertEqual([s["state"] for s in stopped["stopped"]], ["interrupted"], stopped)
+        resumed = json.loads(self.cli("resume", long["run_id"], "Do not run anything. Reply with exactly the word: back"))
+        _, answer = self.waited(resumed)
+        self.assertIn("back", answer.lower())
+
+    def test_models_and_doctor(self):
+        models = json.loads(self.cli("models", "--engine", "agy"))["engines"]["agy"]
+        self.assertIn(AGY_MODEL, {m["model"] for m in models["models"]} | {s for m in models["models"] for s in m["slugs"]})
+        self.assertTrue(models["quota"]["groups"])
+        doctor = json.loads(self.cli("doctor", "--engine", "agy"))
+        self.assertTrue(doctor["engines"]["agy"]["ok"], doctor)
+
+
+@unittest.skipUnless(REAL and REAL_AGY, "set DELEGATE_REAL=1 and the claude, codex and agy model variables")
+class RealThreeEngines(RealProject):
+    def test_a_group_of_three_engines_is_collected_and_cleaned(self):
+        tasks = self.base / "tasks.jsonl"
+        model = {"codex": (CODEX_MODEL, "low"), "claude": (CLAUDE_MODEL, "low"), "agy": (AGY_MODEL, AGY_EFFORT)}
+        tasks.write_text("".join(json.dumps({"prompt": f"Reply with exactly the word: {w}", "engine": e, "model": model[e][0], **({"effort": model[e][1]} if model[e][1] else {}), "profile": "read-only"}) + "\n" for e, w in (("codex", "alpha"), ("claude", "beta"), ("agy", "gamma"))))
+        reply = json.loads(self.cli("batch", "--group", "smoke-tri", "--tasks-file", str(tasks)))
+        self.assertEqual(reply["spawned"], 3, reply)
+        header, _, body = self.cli("result", "--group", "smoke-tri", "--wait", "--wait-timeout", "600").partition("\n")
+        header = json.loads(header)
+        self.assertEqual((header["group_state"], [m["engine"] for m in header["members"]]), ("completed", ["codex", "claude", "agy"]), header)
+        for w in ("alpha", "beta", "gamma"):
+            self.assertIn(w, body.lower())
+        self.assertTrue(json.loads(self.cli("clean", "--group", "smoke-tri"))["name_released"])

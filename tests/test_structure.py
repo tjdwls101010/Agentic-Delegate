@@ -31,6 +31,7 @@ KINDS = {
     "registry": "store",
     "claude_cli": "system",
     "codex_cli": "system",
+    "agy_cli": "system",
     "git": "system",
     "errors": "shared",
     "util": "shared",
@@ -39,7 +40,7 @@ KINDS = {
 LAYER = {"feature": 3, "store": 2, "system": 1, "shared": 0}
 FEATURE_EDGES = {("runs", "engine"), ("observe", "engine"), ("doctor", "engine"), ("batch", "runs"), ("batch", "engine"), ("models", "engine"), ("schedule", "runs"), ("schedule", "batch"), ("schedule", "observe"), ("schedule", "engine"), ("doctor", "schedule")}
 # An engine's CLI unit is imported by engine/ alone, so every other feature reaches an engine through the adapter contract.
-ENGINE_SYSTEMS = {"claude_cli", "codex_cli"}
+ENGINE_SYSTEMS = {"claude_cli", "codex_cli", "agy_cli"}
 
 
 def unit_of(dotted):

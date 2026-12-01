@@ -159,6 +159,30 @@ class AnotherEngine(Sandbox):
         self.assertIn("start --engine claude", out["instead"][1])
 
 
+class AnEngineThisSkillDoesNotDrive(Sandbox):
+    """A registry can hold a run of an engine this version of the skill does not drive (one a newer version recorded, or a removed engine); a refusal about it still says what to do instead of failing on the engine's name (PR① GPT review)."""
+
+    def recorded_as(self, engine):
+        first = self.codex("start", "x")
+        self.wait_state(first["run_id"])
+        meta_path = self.project / ".delegate-runs" / first["run_id"] / "meta.json"
+        meta = json.loads(meta_path.read_text())
+        meta.update({"engine": engine, "native_id": None})
+        meta_path.write_text(json.dumps(meta))
+        return first["run_id"]
+
+    def test_a_run_with_no_native_id_is_refused_as_such(self):
+        run_id = self.recorded_as("zzz")
+        out = self.cli_json("resume", run_id, "y", expect=1)
+        self.assertIn("nothing to resume", out["error"])
+        self.assertEqual(out["run_id"], run_id)
+
+    def test_handing_it_to_a_driven_engine_gives_the_two_commands(self):
+        run_id = self.recorded_as("zzz")
+        out = self.cli_json("resume", run_id, "y", "--engine", "codex", expect=2)
+        self.assertIn("start --engine codex", out["instead"][1])
+
+
 class ALateThreadId(Sandbox):
     def test_a_run_whose_events_name_the_thread_before_its_meta_does_holds_it(self):
         """Codex names a thread in its first event and the supervisor records it on its next step: in between, the events are what say the thread is busy."""

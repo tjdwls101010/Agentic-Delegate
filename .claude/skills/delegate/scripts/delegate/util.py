@@ -20,6 +20,7 @@ TIMINGS = {
     "stall": 600.0,  # no event this long is attention
     "retry_attention": 120.0,  # API retries this long is attention
     "finishing_attention": 120.0,  # a process alive this long after stdin closed is attention
+    "exit_grace": 5.0,  # agy: how long a session may take to exit after stdin closed before it is shown finishing (it takes about a second)
     "poll": 0.2,
     "doctor_gh_wait": 20.0,  # how long doctor waits for gh's answers about scheduling before it reports them missing
     # Test seams, 0 in production: pauses at the three points a stop can land in while a run starts — after the run is published, before the supervisor launches the worker, and between launching it and recording its pid — in `stop` between reading the run and marking it stopped, and in `resume` between reading the settings and publishing.

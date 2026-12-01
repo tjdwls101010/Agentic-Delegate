@@ -1,7 +1,7 @@
-"""Workers on two engines — GPT through the Codex CLI, Claude through headless Claude Code — as managed subagents. The tree, by kind:
+"""Workers on three engines — GPT through the Codex CLI, Claude through headless Claude Code, and Gemini or Claude models through Google's Antigravity CLI (`agy`) — as managed subagents. The tree, by kind:
 
 Features (one per reason to change):
-    engine/      the engine contract and one adapter per engine (claude.py, codex.py): settings, argv, the prompt's way in, the detached supervisor's driver, reading a run's events, diagnosis. The only unit that imports an engine's CLI unit
+    engine/      the engine contract and one adapter per engine (claude.py, codex.py, agy.py): settings, argv, the prompt's way in (stdin.py writes it for the engines that read stdin), the detached supervisor's driver, reading a run's events, diagnosis, and the handover when a limit is used up. The only unit that imports an engine's CLI unit
     runs/        start, resume and stop; creating a run of any engine
     batch/       several runs, of any engines, as one named group: their slots, checkouts of their own, and clean
     observe/     status, log and result, including `result --wait` and the attention that ends a wait early; `snapshot` and `wait_ended` for callers that read a run without parsing text
@@ -12,6 +12,7 @@ Features (one per reason to change):
 Systems (formats someone else owns):
     claude_cli/  everything about the Claude Code CLI: argv and profiles, the worker's environment, stream-json in and out, version, auth, settings files
     codex_cli/   everything about the Codex CLI: `exec` argv and the read-only permissions profile, the event stream and stderr, CODEX_HOME and config.toml, the model catalog and version floors, login
+    agy_cli/     everything about the Antigravity CLI: stream-json argv and each profile's `--settings`, the event stream and its denials, `agy models` and `/usage`, version, the user's settings.json
     git/         the git CLI: top level, main checkout, worktrees, branches, a checkout's state before and after a run
     github/      GitHub through gh: the API calls, the workflow file a schedule is, the job's environment and step summary, runners
     launchd/     launchd and LaunchAgent plists: the dispatcher a schedule installs on this Mac
@@ -23,5 +24,5 @@ Shared:
     errors.py    Refusal, the one error a command turns into an exit code
     util.py      time, text trimming, process liveness, the skill's own invocation string, timings
 
-Imports run feature → store → system → shared; the edges between features are runs → engine, observe → engine, doctor → engine, models → engine, batch → runs, batch → engine, schedule → runs, schedule → batch, schedule → observe, schedule → engine and doctor → schedule; only engine/ imports claude_cli/ and codex_cli/.
+Imports run feature → store → system → shared; the edges between features are runs → engine, observe → engine, doctor → engine, models → engine, batch → runs, batch → engine, schedule → runs, schedule → batch, schedule → observe, schedule → engine and doctor → schedule; only engine/ imports claude_cli/, codex_cli/ and agy_cli/.
 """
