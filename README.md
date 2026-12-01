@@ -1,31 +1,31 @@
 # Agentic Delegate
 
-**Run background workers on two engines — GPT through the Codex CLI, Claude through headless Claude Code — as managed subagents from inside Claude Code.**
+**Run background workers on three engines — GPT through the Codex CLI, Claude through headless Claude Code, Gemini or Claude models through Google's Antigravity CLI — as managed subagents from inside Claude Code.**
 
 [Overview](#1-overview) · [Features](#2-features) · [Quick Start](#3-quick-start) · [Usage](#4-usage) · [Scheduling](#5-scheduling) · [Project Status](#6-project-status)
 
 ## 1. Overview
 
-Claude Code's own subagents run inside the session that started them: the orchestrator cannot look at a worker's progress, follow several separately, or hand work to a model of another family. The `delegate` skill gives an orchestrating Claude a handle on workers of two engines. It starts the installed `codex` CLI (`codex exec`) or `claude` CLI (`claude -p` with stream-json) under a detached supervisor and answers at once with a run id. From then on the orchestrator can read a compact log, wait for the result with one call that also returns early when the worker needs attention, steer a Claude worker with a message while it runs, stop and resume either kind, run several of both engines as one group, see each engine's models and usage limits, and schedule a Claude worker to run unattended.
+Claude Code's own subagents run inside the session that started them: the orchestrator cannot look at a worker's progress, follow several separately, or hand work to a model of another family. The `delegate` skill gives an orchestrating Claude a handle on workers of three engines. It starts the installed `codex` CLI (`codex exec`), `claude` CLI (`claude -p` with stream-json) or `agy` CLI (Antigravity, stream-json) under a detached supervisor and answers at once with a run id. From then on the orchestrator can read a compact log, wait for the result with one call that also returns early when the worker needs attention, steer a Claude or agy worker with a message while it runs, stop and resume any of them, run several of any engines as one group, see each engine's models and usage limits, and schedule a Claude worker to run unattended.
 
-A Claude worker inherits your whole Claude Code environment — CLAUDE.md files, skills, hooks, plugins, MCP servers, memory — under one of three permission profiles. A GPT worker runs isolated from your Codex config, in Codex's own sandbox under the same three profile names. There is no default engine, model or effort: every new run names all three.
+A Claude worker inherits your whole Claude Code environment — CLAUDE.md files, skills, hooks, plugins, MCP servers, memory — under one of three permission profiles. A GPT worker runs isolated from your Codex config, in Codex's own sandbox under the same three profile names. An agy worker runs the model you name — Gemini, or Claude on Google's limits — reads your AGENTS.md and GEMINI.md files and your Antigravity hooks and plugins, in agy's terminal sandbox under the same profile names. There is no default engine, model or effort: every new run names all three.
 
 ## 2. Features
 
-- **Start, then a handle.** `start --engine codex|claude --model M --effort E` returns a `run_id`, the engine's own id (a Codex thread or Claude session), and the exact `result --wait` command to run in the background.
-- **Profiles.** `read-only` reads anything and runs tests and builds in a sandbox that can write only temporary files and caches; `write` changes files in its directory; `full` is no sandbox (Codex) or Claude Code's auto mode (Claude).
-- **Waiting that notices trouble.** `result --wait` returns when the run ends, or early on attention: a worker silent for 10 minutes on either engine; for Claude also API retries, a rejected rate limit, or a worker still running after its answer. A group wait also returns when a member fails.
-- **Steering.** `send` writes a message into a running Claude worker (`--interrupt` ends its turn); a GPT run is waited for, or stopped and resumed.
-- **Resume with the same rules.** `resume` re-sends the profile, model, effort and schema every turn. A conversation does not cross engines; the other engine starts fresh in the same directory.
-- **Mixed groups and checkouts.** `batch` starts several workers of either engine as one named group; `--worktree` gives each fresh writer a checkout of your local HEAD; `clean` removes them only when that loses nothing.
-- **Models and limits.** `models` lists what each engine offers now, with its efforts and the account's usage limits; a start is refused up front only when a fresh reading shows the limit used up, and a run the limit ends is `quota_exhausted` with when it resets and the other engine's start.
+- **Start, then a handle.** `start --engine codex|claude|agy --model M --effort E` returns a `run_id`, the engine's own id (a Codex thread, Claude session or agy conversation), and the exact `result --wait` command to run in the background.
+- **Profiles.** `read-only` reads anything and runs tests and builds in a sandbox that can write only temporary files and caches; `write` changes files in its directory; `full` is no sandbox (Codex, agy) or Claude Code's auto mode (Claude).
+- **Waiting that notices trouble.** `result --wait` returns when the run ends, or early on attention: a worker silent for 10 minutes on either engine; for Claude also API retries, a rejected rate limit, or a worker still running after its answer; for Claude and agy a turn that ended unanswered. A group wait also returns when a member fails.
+- **Steering.** `send` writes a message into a running Claude worker (`--interrupt` ends its turn) or agy worker (as its next turn); a GPT run is waited for, or stopped and resumed.
+- **Resume with the same rules.** `resume` re-sends the profile, model, effort and schema every turn. A conversation does not cross engines; another engine starts fresh in the same directory.
+- **Mixed groups and checkouts.** `batch` starts several workers of any engines as one named group; `--worktree` gives each fresh writer a checkout of your local HEAD; `clean` removes them only when that loses nothing.
+- **Models and limits.** `models` lists what each engine offers now, with its efforts and the account's usage limits; a start is refused up front only when a fresh reading shows the limit used up, and a run the limit ends is `quota_exhausted` with when it resets and another engine's start (for agy, also its other usage group).
 - **Structured results.** `--schema` makes the answer JSON of a given shape.
 - **Scheduling.** `schedule --engine claude` runs a Claude worker unattended at a set time, once or on a cron, on this Mac through the repository's self-hosted runner, with GitHub Actions as its record.
 - **Diagnosis.** `doctor` checks each engine's CLI, version, login and sandbox, the registry, and whether this project is ready for scheduling, without starting a worker.
 
 ## 3. Quick Start
 
-Requirements: macOS (Linux is untested), [`uv`](https://docs.astral.sh/uv/), git, and at least one engine: Claude Code 2.1.314 or newer logged in with your claude.ai subscription, and/or the Codex CLI 0.122.0 or newer logged in with ChatGPT (0.160.0 or newer for a read-only GPT worker that runs tests). Scheduling also needs [`gh`](https://cli.github.com/) and a self-hosted runner (see [Scheduling](#5-scheduling)).
+Requirements: macOS (Linux is untested), [`uv`](https://docs.astral.sh/uv/), git, and at least one engine: Claude Code 2.1.314 or newer logged in with your claude.ai subscription, and/or the Codex CLI 0.122.0 or newer logged in with ChatGPT (0.160.0 or newer for a read-only GPT worker that runs tests), and/or Google's Antigravity CLI (`agy`) 1.5.20 or newer, signed in (run `agy` once in a terminal). Scheduling also needs [`gh`](https://cli.github.com/) and a self-hosted runner (see [Scheduling](#5-scheduling)).
 
 Install as a plugin:
 
@@ -57,7 +57,7 @@ uv run "$SKILL_DIR/scripts/cli.py" models
 
 ## 4. Usage
 
-Inside Claude Code, ask in plain words ("have GPT review this read-only", "get a second opinion from another Claude session"); the skill tells Claude how to call it. By hand:
+Inside Claude Code, ask in plain words ("have GPT review this read-only", "get a second opinion from another Claude session", "have Gemini check this"); the skill tells Claude how to call it. By hand:
 
 ```bash
 CLI="$SKILL_DIR/scripts/cli.py"
@@ -70,7 +70,7 @@ uv run "$CLI" result --group review --wait
 uv run "$CLI" clean --group review
 ```
 
-Every command prints one JSON line (or text, where its `--help` says so); `uv run "$CLI" <command> --help` documents its output and exit codes. Runs of both engines are recorded in `.delegate-runs/` of the repository's main checkout, which ignores itself.
+Every command prints one JSON line (or text, where its `--help` says so); `uv run "$CLI" <command> --help` documents its output and exit codes. Runs of every engine are recorded in `.delegate-runs/` of the repository's main checkout, which ignores itself.
 
 ## 5. Scheduling
 
@@ -99,6 +99,6 @@ Every run spends the subscription's limits with nobody watching. A run the usage
 
 ## 6. Project Status
 
-Version 0.1.1. Verified on macOS with Claude Code 2.1.332 and the Codex CLI 0.167.1; scheduling with gh and a self-hosted runner on a private repository. Not included: Linux and Windows verification, scheduled GPT workers, messages into a running GPT worker, workers that message each other directly (run rounds with `batch` and `resume`). See [CHANGELOG.md](CHANGELOG.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
+Version 0.2.0. Verified on macOS with Claude Code 2.1.333, the Codex CLI 0.167.1 and the Antigravity CLI 1.5.20; scheduling with gh and a self-hosted runner on a private repository. Not included: Linux and Windows verification, scheduled GPT or agy workers, messages into a running GPT worker, an agy turn interrupted for a message, telling agy's used-up limit from another failure (its words have not been captured), workers that message each other directly (run rounds with `batch` and `resume`). See [CHANGELOG.md](CHANGELOG.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Licensed under the Apache License 2.0.
