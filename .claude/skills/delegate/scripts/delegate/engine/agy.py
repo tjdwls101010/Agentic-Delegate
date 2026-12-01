@@ -218,6 +218,7 @@ class Driver:
         self.results = 0
         self.seen_init = False
         self.stdin_open = True
+        self.closed_at = None
         self.finishing = False
         self.profile = meta["settings"]["profile"]
         self.writer = StdinWriter(proc.stdin, lambda e: log(run_dir, f"stdin write failed: {e}"), lambda uid: confirm_written(run_dir, uid))
@@ -274,16 +275,13 @@ class Driver:
         if self.stdin_open:
             if close(run_dir, self._should_close):
                 self.stdin_open = False
+                self.closed_at = now()
                 log(run_dir, "stdin closed")
                 self.writer.close()
-        elif not self.finishing and self.proc.poll() is None:
-            import time
-
-            time.sleep(timings()["poll"])
-            if self.proc.poll() is None:
-                # The answer is in; agy is still finishing a background task of the turn.
-                self.finishing = True
-                update_meta(run_dir, lambda m: m.update({"state": "finishing", "finishing_since": now()}) if m.get("state") not in TERMINAL else None)
+        elif not self.finishing and self.proc.poll() is None and now() - self.closed_at >= timings()["exit_grace"]:
+            # The answer is in and agy is past the second it takes to exit: it is finishing a background task of the turn.
+            self.finishing = True
+            update_meta(run_dir, lambda m: m.update({"state": "finishing", "finishing_since": now()}) if m.get("state") not in TERMINAL else None)
 
     def outcome(self, meta, returncode, stderr_tail):
         events, unparsed = read_events(Path(self.run_dir) / "events.jsonl")
@@ -401,12 +399,13 @@ def view(run_dir, meta):
 
 
 def attention(meta, v, at):
-    """agy's own reasons to look at a run, beside the stall every engine has: a turn the auto-denial ended with no answer, and a process still alive long after its answer."""
+    """agy's own reasons to look at a run, beside the stall every engine has: a turn the auto-denial ended with no answer (once the answer is decided), and a process still alive long after its answer."""
     t = timings()
     out = []
     if meta.get("state") == "finishing" and meta.get("finishing_since") and at - meta["finishing_since"] >= t["finishing_attention"]:
         out.append({"reason": "finishing", "since": iso(meta["finishing_since"]), "note": "the answer is in; agy is still running a background task of the turn"})
-    if v["_blocked"]:
+    # Once the answer is decided: agy's result comes a moment before its session ends, and a wait that returned on it then would print a run still running.
+    if v["_blocked"] and v["decided"]:
         out.append({"reason": "possibly_blocked", "uuids": v["_blocked"], "note": BLOCKED_NOTE})
     return out
 

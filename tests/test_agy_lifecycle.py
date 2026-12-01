@@ -9,7 +9,7 @@ import json
 import os
 import time
 
-from support.harness import AGY_RUN, CLAUDE_RUN, CODEX_RUN, FAST_TIMINGS, Sandbox
+from support.harness import AGY_RUN, CLAUDE_RUN, CODEX_RUN, FAST_TIMINGS, Sandbox, engine
 
 
 class AgyCase(Sandbox):
@@ -88,6 +88,16 @@ class Endings(AgyCase):
         self.assertEqual(len(header["possibly_blocked"]), 1)
         self.assertIn("decide by the action denied", header["attention"][0]["note"])
 
+    def test_the_attention_waits_for_the_answer_to_be_decided(self):
+        """Real smoke (PR①): agy's result comes a moment before the run ends, and a wait that returned on `possibly_blocked` then printed a header still `running`. The attention counts once the answer is decided — ended or finishing."""
+        a = engine("delegate.engine").adapter("agy")
+        out = self.agy("start", "run it [[fake:soft_deny]]", "--profile", "write")
+        self.wait_state(out["run_id"])
+        meta = self.meta(out["run_id"])
+        for state, reasons in (("running", []), ("finishing", ["possibly_blocked"]), ("completed", ["possibly_blocked"])):
+            m = {**meta, "state": state}
+            self.assertEqual([x["reason"] for x in a.attention(m, a.view(self.run_dir(out["run_id"]), m), time.time())], reasons, state)
+
     def test_an_auto_denied_member_shows_in_its_group(self):
         self.cli_json("batch", "--group", "g", "--engine", "agy", "--model", "gemini-4-hydrogen", "--effort", "low", "--task", "a [[fake:soft_deny]]", "--task", "b")
         proc = self.cli("result", "--group", "g", "--wait", timeout=60)
@@ -95,6 +105,12 @@ class Endings(AgyCase):
         self.assertEqual(header["returned_because"], "ended")
         self.assertEqual([a["attention"][0]["reason"] for a in header["attention"]], ["possibly_blocked"])
         self.assertEqual([m["permission_denials"] for m in header["members"]], [1, 0])
+
+    def test_the_moment_agy_takes_to_exit_is_not_finishing(self):
+        """Real smoke (PR①): agy exits about a second after its stdin closes; a run marked finishing for that second ended a wait early on every run."""
+        out = self.agy("start", "x [[fake:linger:1]] [[fake:reply:in]]")
+        self.assertEqual(self.wait_state(out["run_id"])["state"], "completed")
+        self.assertNotIn("finishing_since", self.meta(out["run_id"]))
 
     def test_a_process_that_outlives_its_answer_is_finishing(self):
         out = self.agy("start", "x [[fake:linger:8]] [[fake:reply:in]]")

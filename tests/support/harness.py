@@ -48,7 +48,7 @@ CODEX_RUN = ("--engine", "codex", "--model", "fake-big", "--effort", "high")
 # The same for an agy worker: a model and effort the captured `agy models` list offers (a slug the list names; the skill names none).
 AGY_RUN = ("--engine", "agy", "--model", "gemini-4-hydrogen", "--effort", "low")
 # Short timings so lifecycle tests do not wait out production grace periods; the skill reads this one variable and nothing else changes.
-FAST_TIMINGS = {"idle_grace": 0.6, "init_wait": 8, "send_wait": 5, "stop_grace": 2, "finishing_attention": 2, "retry_attention": 2, "stall": 3, "poll": 0.05}
+FAST_TIMINGS = {"idle_grace": 0.6, "exit_grace": 2, "init_wait": 8, "send_wait": 5, "stop_grace": 2, "finishing_attention": 2, "retry_attention": 2, "stall": 3, "poll": 0.05}
 
 
 def _load_package():
