@@ -112,6 +112,20 @@ class Endings(AgyCase):
         self.assertEqual(self.wait_state(out["run_id"])["state"], "completed")
         self.assertNotIn("finishing_since", self.meta(out["run_id"]))
 
+    def test_a_group_wait_wakes_for_an_auto_denied_member_while_others_run(self):
+        """PR① GPT review: the attention comes only once the member has ended, and a wait dropped every ended member's attention, so a group kept waiting on its slowest member."""
+        self.env["DELEGATE_TEST_TIMINGS"] = json.dumps({**FAST_TIMINGS, "stall": 60})
+        self.cli_json("batch", "--group", "w", "--engine", "agy", "--model", "gemini-4-hydrogen", "--effort", "low", "--task", "a [[fake:soft_deny]]", "--task", "b [[fake:sleep:25]]")
+        began = time.time()
+        proc = self.cli("result", "--group", "w", "--wait", timeout=60)
+        header = json.loads(proc.stdout.split("\n", 1)[0])
+        self.assertLess(time.time() - began, 15, "it waited for the sleeping member")
+        self.assertEqual(header["returned_because"], "attention")
+        self.assertEqual([a["attention"][0]["reason"] for a in header["attention"]], ["possibly_blocked"])
+        again = json.loads(self.cli("result", "--group", "w", "--wait", "--wait-timeout", "2", timeout=60).stdout.split("\n", 1)[0])
+        self.assertEqual(again["returned_because"], "timeout", "the same attention does not wake the next wait")
+        self.cli_json("stop", "--group", "w")
+
     def test_a_process_that_outlives_its_answer_is_finishing(self):
         out = self.agy("start", "x [[fake:linger:8]] [[fake:reply:in]]")
         self.wait_state(out["run_id"], states=("finishing",))

@@ -19,7 +19,7 @@ def failed(meta):
 def wait(run_dirs, timeout=None):
     """Block until every run in `run_dirs` has ended, a new attention appears on any of them, one of several ends in failure, or `timeout` seconds pass. Returns (reason, {run_dir: [attention…]}) with reason `ended`, `attention`, `member_failed` or `timeout`.
 
-    Attention already present when the wait begins does not end it, so waiting again waits for something new; a stall counts afresh from the start of the wait. A failure ends a wait on several runs at once, since the others may be worth stopping or redirecting while they still run (a group whose codex member ran out of its limit) — each failure once: a wait that returns for it marks it reported on the run, so a failure that came between two waits, or before the first, is still returned by the next one, and none is returned twice, even by two waits under way at once."""
+    Attention already present when the wait begins does not end it, so waiting again waits for something new; in a wait on several runs, an ended run's attention no wait has reported yet ends it once; a stall counts afresh from the start of the wait. A failure ends a wait on several runs at once, since the others may be worth stopping or redirecting while they still run (a group whose codex member ran out of its limit) — each failure once: a wait that returns for it marks it reported on the run, so a failure that came between two waits, or before the first, is still returned by the next one, and none is returned twice, even by two waits under way at once."""
     t = timings()
     began = now()
     seen, failed_before = {}, set()
@@ -42,9 +42,16 @@ def wait(run_dirs, timeout=None):
             current = attention(meta, v, last_event_at(d, meta), at, since=began)
             reasons = {a["reason"] for a in current}
             seen[d] &= reasons
-            new = [a for a in current if a["reason"] not in seen[d]]
-            if new and meta.get("state") not in TERMINAL:
-                fresh[d] = new
+            if meta.get("state") not in TERMINAL:
+                new = [a for a in current if a["reason"] not in seen[d]]
+                if new:
+                    fresh[d] = new
+            elif len(run_dirs) > 1 and reasons - set(meta.get("attention_reported") or []):
+                # An ended member's attention ends a wait on several — its others may be worth redirecting — once, like a failure: agy shows a turn an auto-denial ended only once the member has ended, often before the wait began.
+                claimed = []
+                update_meta(d, lambda m: claimed.extend(r for r in sorted(reasons) if r not in (m.get("attention_reported") or [])) or m.__setitem__("attention_reported", sorted(set(m.get("attention_reported") or []) | reasons)))
+                if claimed:
+                    fresh[d] = [a for a in current if a["reason"] in claimed]
         if ended:
             return "ended", {}
         if fresh:
