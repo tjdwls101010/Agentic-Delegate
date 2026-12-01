@@ -4,7 +4,7 @@ An adapter owns, for its engine: `NAME`; `NOUN` (what it calls the conversation 
 
 The three things the shared layer keeps apart come from here: whether the run has ended (its recorded state), whether its process is alive (its recorded worker pid), and whether its answer is ready (`view(...)["decided"]`)."""
 
-__all__ = ["ENGINES", "boot_time", "MARKER", "PROFILES", "adapter", "handover", "inside_worker", "record_stopped", "signal_ladder", "supervise", "sweep_group"]
+__all__ = ["ENGINES", "boot_time", "MARKER", "PROFILES", "adapter", "handover", "noun", "inside_worker", "record_stopped", "signal_ladder", "supervise", "sweep_group"]
 
 from delegate.errors import Refusal
 
@@ -23,13 +23,18 @@ def adapter(name):
     return ENGINES[name]
 
 
+def noun(name):
+    """What engine `name` calls the conversation a run continues, for messages; a generic word for an engine this skill does not drive (a run another version of it recorded), so a refusal about such a run still says what to do."""
+    return ENGINES[name].NOUN if name in ENGINES else "conversation"
+
+
 def handover(engine_name, cwd, runs_dir, profile=None, *, ran=False):
     """The way over when `engine_name`'s limit is used up: a start on another engine in the same directory, under the same profile (`start` defaults to write, so a read-only review handed over must not become a writer). Which engine is the caller's to choose: `instead` holds `<engine>`, and `engines` the others. `ran` says a run of it had already worked, so the brief must say where it stopped."""
     from delegate.registry import registry_args
     from delegate.util import invocation
 
     others = [n for n in ENGINES if n != engine_name]
-    why = f"another engine draws on other limits than {engine_name}; the model family is the model's, not the engine's, so pick a model of another family when this was to be an independent check"
+    why = f"`instead` is a template: fill <engine> with one of `engines`, and <model>, <effort> and <prompt>, before running it. Another engine draws on other limits than {engine_name}; the model family is the model's, not the engine's, so pick a model of another family when this was to be an independent check"
     if ran:
         why += ". Tell the new worker where this one stopped (its last message is above) and that any change it left is an unverified draft"
     return {"instead": invocation("start", "--engine", "<engine>", "--model", "<model>", "--effort", "<effort>", "--profile", profile or "<profile>", "--cwd", cwd, "<prompt>", *registry_args(runs_dir)), "engines": others, "why": why}

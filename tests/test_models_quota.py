@@ -66,6 +66,7 @@ class CodexLimit(Sandbox):
         self.assertEqual(out["engines"], ["claude"])
         self.assertIn(f"--cwd {self.project}", out["instead"])
         self.assertIn("model family", out["why"])
+        self.assertIn("template", out["why"], "`<engine>` and the other placeholders must be filled before it runs")
         review = self.codex("start", "x", "--profile", "read-only", env=env, expect=1)
         self.assertIn("--profile read-only", review["instead"], "a read-only review handed over stays read-only; start alone would default to write")
         self.assertEqual(self.codex_calls(), [], "nothing started")
