@@ -34,7 +34,13 @@ def claim(run_dir, meta, items):
         m["attention_reported"] = sorted(done | wanted)
 
     update_meta(run_dir, mark)
-    return [a for a in items if keys(a) & won]
+    # Each item as this wait won it: only the messages no wait reported before.
+    out = []
+    for a in items:
+        mine = [u for u in a["uuids"] if f"{a['reason']}:{u}" in won]
+        if mine:
+            out.append({**a, "uuids": mine})
+    return out
 
 
 def wait(run_dirs, timeout=None):
@@ -52,7 +58,7 @@ def wait(run_dirs, timeout=None):
     while True:
         at = now()
         ended = True
-        fresh, newly_failed = {}, []
+        fresh, newly_failed, candidates = {}, [], {}
         for d in run_dirs:
             meta, v = load(d)
             # A run whose worker still writes after its supervisor died has not ended.
@@ -68,11 +74,16 @@ def wait(run_dirs, timeout=None):
             new = [a for a in current if not (many and keys(a)) and a["reason"] not in seen[d]] if meta.get("state") not in TERMINAL else []
             tracked = [a for a in current if many and keys(a)]
             if tracked:
-                new += claim(d, meta, tracked)
+                candidates[d] = (meta, tracked)
             if new:
                 fresh[d] = new
         if ended:
             return "ended", {}
+        # Claimed only now, when this wait will return what it claims.
+        for d, (meta, tracked) in candidates.items():
+            won = claim(d, meta, tracked)
+            if won:
+                fresh[d] = fresh.get(d, []) + won
         if fresh:
             return "attention", fresh
         if newly_failed and len(run_dirs) > 1:
