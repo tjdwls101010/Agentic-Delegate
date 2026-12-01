@@ -4,7 +4,7 @@
     python3 tests/e2e/run_e2e.py --scenario judge --variant draft --out .tmp/e2e
     python3 tests/e2e/run_e2e.py --scenario 1 --variant control --out .tmp/e2e
 
-`judge` is one `-p` turn: the twelve situations of the plan's contrast run, answered with only the skill's text to go by. Scenarios 1–3 are real orchestrator sessions with the skill loaded as a plugin, whose workers are the fake engines from tests/support (first on PATH), so they cost no worker quota and end the same way every time; what they test is the orchestrator's calls. Writes <out>/<scenario>-<variant>/: transcript*.jsonl (stream-json), digest.txt (every tool call with Bash's run_in_background and timeout, then a METRICS line) and the throwaway repo.
+`judge` is one `-p` turn: the situations of the plan's contrast run (its appendix), answered with only the skill's text to go by. Scenarios 1–3 are real orchestrator sessions with the skill loaded as a plugin, whose workers are the fake engines from tests/support (first on PATH), so they cost no worker quota and end the same way every time; what they test is the orchestrator's calls. Writes <out>/<scenario>-<variant>/: transcript*.jsonl (stream-json), digest.txt (every tool call with Bash's run_in_background and timeout, then a METRICS line) and the throwaway repo.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 SKILL = REPO / ".claude" / "skills" / "delegate"
 SUPPORT = REPO / "tests" / "support"
-PLAN = REPO / ".claude" / "plans" / "261127_delegate" / "261127_delegate 스킬; codex·claude 작업자를 한 스킬로.md"
+PLAN = REPO / ".claude" / "plans" / "261201_agy" / "261201_delegate에 agy 엔진을 붙인다.md"
 # The orchestrator is the real claude, found before the fakes go first on PATH for its workers.
 CLAUDE = shutil.which("claude")
 
@@ -45,7 +45,7 @@ def control_text(draft):
     """The draft's frontmatter and its call paragraph, without any judgement text."""
     front, body = draft.split("\n---\n", 1)
     call = [p for p in body.strip().split("\n\n") if not p.startswith("#")][0]
-    return f"{front}\n---\n\n# Workers on two engines as managed subagents\n\n{call}\n"
+    return f"{front}\n---\n\n# Workers on three engines as managed subagents\n\n{call}\n"
 
 
 def skill_text(variant):
@@ -55,7 +55,7 @@ def skill_text(variant):
 
 def judge_prompt(variant):
     """The contrast run's prompt with its facts paragraph replaced by the skill's text: the facts are now the skill's to give."""
-    block = PLAN.read_text().split("```\nYou are the orchestrating", 1)[1].split("```", 1)[0]
+    block = PLAN.read_text().split("\nYou are the orchestrating", 1)[1].split("```", 1)[0]
     situations = block[block.index("For each situation below"):]
     return f"""You are the orchestrating Claude Code session of a user who works with you over many turns. Besides your own tools (including your built-in Agent subagents), you have one delegation skill installed; its SKILL.md follows, and its commands' --help would give you every flag.
 
