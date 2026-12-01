@@ -424,6 +424,9 @@ class Driver:
         return fields
 
 
+    def ended(self, meta):
+        return None
+
 def driver(run_dir, meta, proc):
     return Driver(run_dir, meta, proc)
 
@@ -605,6 +608,11 @@ def quota(model=None, runs_dir=None):
         newest = None
     _QUOTA[key] = quota_from_event(newest, at) if newest else quota_from_usage(usage_report(worker_env(dict(os.environ), {})), model, at)
     return _QUOTA[key]
+
+
+def same_engine(q, cwd, profile, runs_dir):
+    """One limit covers every model of this engine, so there is no way over on it."""
+    return None
 
 
 def models():

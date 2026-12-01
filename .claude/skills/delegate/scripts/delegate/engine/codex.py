@@ -284,6 +284,9 @@ class Driver:
         return fields
 
 
+    def ended(self, meta):
+        return None
+
 def driver(run_dir, meta, proc):
     return Driver(run_dir, meta, proc)
 
@@ -402,6 +405,11 @@ def quota(model=None, runs_dir=None):
             obs = read_rollouts()
             _QUOTA["now"] = quota_view(obs, "rollout", (obs or {}).get("observed_at"))
     return _QUOTA["now"]
+
+
+def same_engine(q, cwd, profile, runs_dir):
+    """One limit covers every model of this engine, so there is no way over on it."""
+    return None
 
 
 def models():

@@ -13,7 +13,7 @@ from delegate.runs import WRITERS, create_run, resume, start_reply
 
 ROW_DROP = ("next", "events", "note")
 # What a refusal says about the way over, kept in the member's row: what to run instead, the engines a handover can choose from, and when a used-up limit resets.
-WAY_OVER = ("instead", "or", "why", "engines", "resets_at", "detail")
+WAY_OVER = ("instead", "or", "why", "engines", "same_engine", "resets_at", "detail")
 
 
 def member_flags(task, defaults, engine):

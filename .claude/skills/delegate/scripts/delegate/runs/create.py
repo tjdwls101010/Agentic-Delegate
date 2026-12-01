@@ -53,7 +53,7 @@ def refuse_exhausted(engine, settings, runs_dir, cwd):
     q = engine.quota(settings.get("model"), runs_dir)
     resets, observed = q.get("resets_at"), q.get("observed_at")
     if q.get("state") == "exhausted" and resets and resets > now() and observed and now() - observed <= QUOTA_FRESH:
-        raise Refusal("quota_exhausted", detail=f"the {engine.NAME} limit ({q.get('scope')}) is used up until {iso(resets)}", engine=engine.NAME, resets_at=iso(resets), observed_at=iso(q.get("observed_at")), source=q.get("source"), **handover(engine.NAME, cwd, runs_dir, settings.get("profile")))
+        raise Refusal("quota_exhausted", detail=f"the {engine.NAME} limit ({q.get('scope')}) is used up until {iso(resets)}", engine=engine.NAME, resets_at=iso(resets), observed_at=iso(q.get("observed_at")), source=q.get("source"), **handover(engine.NAME, cwd, runs_dir, settings.get("profile"), same_engine=engine.same_engine(q, cwd, settings.get("profile"), runs_dir)))
 
 
 def default_cwd(cwd):

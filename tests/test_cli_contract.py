@@ -66,7 +66,7 @@ class Help(unittest.TestCase):
     def test_closed_sets_are_choices(self):
         start = subcommand_help("start")
         self.assertIn("{read-only,write,full}", start)
-        self.assertIn("--engine {claude,codex}", start)
+        self.assertIn("--engine {claude,codex,agy}", start)
 
     def test_efforts_are_named_per_engine(self):
         """Each engine takes its own efforts, so --effort is checked against the engine chosen, and its help names them."""

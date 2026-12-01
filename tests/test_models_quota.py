@@ -63,7 +63,7 @@ class CodexLimit(Sandbox):
         self.assertTrue(out["resets_at"])
         # With more than two engines the handover names none: `engines` lists the others to choose from, and the model chosen there decides the family.
         self.assertIn("start --engine <engine>", out["instead"])
-        self.assertEqual(out["engines"], ["claude"])
+        self.assertEqual(out["engines"], ["claude", "agy"])
         self.assertIn(f"--cwd {self.project}", out["instead"])
         self.assertIn("model family", out["why"])
         self.assertIn("template", out["why"], "`<engine>` and the other placeholders must be filled before it runs")
@@ -80,7 +80,7 @@ class CodexLimit(Sandbox):
         self.assertEqual(row["error"], "quota_exhausted")
         self.assertIn("start --engine <engine>", row["instead"])
         self.assertIn("--profile read-only", row["instead"])
-        self.assertEqual(row["engines"], ["claude"])
+        self.assertEqual(row["engines"], ["claude", "agy"])
         self.assertTrue(row["resets_at"])
         self.assertIn("model family", row["why"])
 
@@ -185,7 +185,7 @@ class CodexLimit(Sandbox):
         self.assertIn("usage limit", header["error"])
         self.assertTrue(header["resets_at"], "from the time the failure names (4:31 AM)")
         self.assertIn("start --engine <engine>", header["instead"])
-        self.assertEqual(header["engines"], ["claude"])
+        self.assertEqual(header["engines"], ["claude", "agy"])
         self.assertIn("--profile write", header["instead"])
         self.assertIn("unverified draft", header["why"])
 
@@ -232,7 +232,7 @@ class ClaudeLimit(Sandbox):
         out = self.cli_json("start", *CLAUDE_RUN, "x", env=self.usage(100), expect=1)
         self.assertEqual((out["error"], out["source"]), ("quota_exhausted", "claude -p /usage"))
         self.assertIn("start --engine <engine>", out["instead"])
-        self.assertEqual(out["engines"], ["codex"])
+        self.assertEqual(out["engines"], ["codex", "agy"])
 
     def test_a_model_scoped_limit_refuses_only_that_model(self):
         env = self.usage(100, scope="Fable")

@@ -242,7 +242,11 @@ def supervise(run_dir, adapter):
         m.update(fields)
         m["stdin_open"] = False
 
-    update_meta(run_dir, finish)
+    recorded = update_meta(run_dir, finish)
+    try:
+        driver.ended(recorded)
+    except Exception as e:  # what the engine adds after the outcome must never undo it
+        log(run_dir, f"after the outcome: {type(e).__name__}: {e}")
     return 0
 
 

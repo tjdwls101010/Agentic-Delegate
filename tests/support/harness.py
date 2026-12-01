@@ -1,4 +1,4 @@
-"""Scaffolding shared by every test: a throwaway project, the fake `claude` first on PATH, a private HOME, and the CLI driven as a subprocess.
+"""Scaffolding shared by every test: a throwaway project, the fake `claude`, `codex` and `agy` first on PATH, a private HOME, and the CLI driven as a subprocess.
 
 The CLI is the main seam because what is under test includes detached supervisors, process groups and signals, none of which survive being faked in-process. Pure units are imported through `engine`, which hands back only a unit's interface.
 """
@@ -30,18 +30,23 @@ for _marker in ("DELEGATE_RUN", "CLAUDE_SKILL_RUN"):
 SUPPORT = Path(__file__).resolve().parent
 FAKE_DIR = SUPPORT / "fake_claude"
 FAKE_CODEX_DIR = SUPPORT / "fake_codex"
+# The fake agy is first on PATH in every test too: without it the suite would start the real Antigravity CLI.
+FAKE_AGY_DIR = SUPPORT / "fake_agy"
 # The fake gh and launchctl are first on PATH in every test too, so nothing in the default suite reaches GitHub or launchd.
 FAKE_GH_DIR = SUPPORT / "fake_gh"
 FAKE_LAUNCHCTL_DIR = SUPPORT / "fake_launchctl"
 FIXTURES = SUPPORT / "fixtures"
 CLAUDE_FIXTURES = FIXTURES / "claude"
 CODEX_FIXTURES = FIXTURES / "codex"
+AGY_FIXTURES = FIXTURES / "agy"
 
 TERMINAL = ("completed", "failed", "interrupted", "timed_out", "orphaned", "quota_exhausted")
 # What a test run names when it starts a claude worker: a full model id (claude-…), which needs no alias list, since a new run must name one.
 CLAUDE_RUN = ("--engine", "claude", "--model", "claude-test-model", "--effort", "high")
 # The same for a codex worker: a model and effort the fake codex's catalog offers.
 CODEX_RUN = ("--engine", "codex", "--model", "fake-big", "--effort", "high")
+# The same for an agy worker: a model and effort the captured `agy models` list offers (a slug the list names; the skill names none).
+AGY_RUN = ("--engine", "agy", "--model", "gemini-4-hydrogen", "--effort", "low")
 # Short timings so lifecycle tests do not wait out production grace periods; the skill reads this one variable and nothing else changes.
 FAST_TIMINGS = {"idle_grace": 0.6, "init_wait": 8, "send_wait": 5, "stop_grace": 2, "finishing_attention": 2, "retry_attention": 2, "stall": 3, "poll": 0.05}
 
@@ -161,7 +166,9 @@ class Sandbox(unittest.TestCase):
         else:
             self.project.mkdir()
         self.env = {
-            "PATH": os.pathsep.join([str(FAKE_DIR), str(FAKE_CODEX_DIR), str(FAKE_GH_DIR), str(FAKE_LAUNCHCTL_DIR), os.environ.get("PATH", "")]),
+            "PATH": os.pathsep.join([str(FAKE_DIR), str(FAKE_CODEX_DIR), str(FAKE_AGY_DIR), str(FAKE_GH_DIR), str(FAKE_LAUNCHCTL_DIR), os.environ.get("PATH", "")]),
+            "FAKE_AGY_STATE": str(self.root / "fake-agy"),
+            "FAKE_AGY_FIXTURES": str(AGY_FIXTURES),
             # Pinned and empty, so nothing of the developer's own Codex setup reaches a test.
             "CODEX_HOME": str(self.root / "codex-home"),
             "FAKE_CODEX_ARGV_LOG": str(self.root / "codex-argv.jsonl"),
@@ -263,6 +270,29 @@ class Sandbox(unittest.TestCase):
         if args and args[0] == "start":
             args = ["start", *self.with_engine(args[1:], CODEX_RUN), *args[1:]]
         return self.cli_json(*args, expect=expect, **kw)
+
+    def agy(self, *args, expect=0, **kw):
+        """`start` on the agy engine (or any command, passed through) as one JSON line."""
+        args = list(args)
+        if args and args[0] == "start":
+            args = ["start", *self.with_engine(args[1:], AGY_RUN), *args[1:]]
+        return self.cli_json(*args, expect=expect, **kw)
+
+    def agy_calls(self):
+        """Every agy session the fake recorded: argv, cwd, env and the stdin messages it read, oldest first."""
+        root = self.root / "fake-agy" / "calls"
+        out = []
+        for path in sorted(root.glob("*.json")) if root.exists() else []:
+            try:
+                out.append(json.loads(path.read_text()))
+            except ValueError:
+                pass
+        return out
+
+    def agy_queries(self, kind):
+        """How many times `agy models` or `agy -p /usage` ran."""
+        root = self.root / "fake-agy" / "queries"
+        return len(list(root.glob(f"*-{kind}.json"))) if root.exists() else 0
 
     def codex_calls(self):
         """Every `codex exec` the fake recorded: argv, cwd, CODEX_HOME and whether stdin was a terminal, oldest first."""
