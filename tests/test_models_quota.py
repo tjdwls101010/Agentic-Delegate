@@ -61,13 +61,27 @@ class CodexLimit(Sandbox):
         out = self.codex("start", "x", env=env, expect=1)
         self.assertEqual((out["error"], out["engine"], out["source"]), ("quota_exhausted", "codex", "app-server"))
         self.assertTrue(out["resets_at"])
-        self.assertIn("start --engine claude", out["instead"])
+        # With more than two engines the handover names none: `engines` lists the others to choose from, and the model chosen there decides the family.
+        self.assertIn("start --engine <engine>", out["instead"])
+        self.assertEqual(out["engines"], ["claude"])
         self.assertIn(f"--cwd {self.project}", out["instead"])
+        self.assertIn("model family", out["why"])
         review = self.codex("start", "x", "--profile", "read-only", env=env, expect=1)
         self.assertIn("--profile read-only", review["instead"], "a read-only review handed over stays read-only; start alone would default to write")
         self.assertEqual(self.codex_calls(), [], "nothing started")
         ok = self.start("the other engine still starts", env=env)
         self.wait_state(ok["run_id"])
+
+    def test_a_batch_member_refused_for_the_limit_keeps_the_way_over(self):
+        env = {"FAKE_CODEX_RATE_LIMITS": exhausted_answer(self.root / "rl.json")}
+        out = self.cli_json("batch", "--group", "lim", "--engine", "codex", "--model", "fake-big", "--effort", "high", "--profile", "read-only", "--task", "x", env=env)
+        row = out["runs"][0]
+        self.assertEqual(row["error"], "quota_exhausted")
+        self.assertIn("start --engine <engine>", row["instead"])
+        self.assertIn("--profile read-only", row["instead"])
+        self.assertEqual(row["engines"], ["claude"])
+        self.assertTrue(row["resets_at"])
+        self.assertIn("model family", row["why"])
 
     def test_a_limit_whose_reset_has_passed_refuses_nothing(self):
         out = self.codex("start", "x", env={"FAKE_CODEX_RATE_LIMITS": exhausted_answer(self.root / "rl.json", resets_in=-60)})
@@ -169,7 +183,8 @@ class CodexLimit(Sandbox):
         header, _ = self.result_view("--run", out["run_id"])
         self.assertIn("usage limit", header["error"])
         self.assertTrue(header["resets_at"], "from the time the failure names (4:31 AM)")
-        self.assertIn("start --engine claude", header["instead"])
+        self.assertIn("start --engine <engine>", header["instead"])
+        self.assertEqual(header["engines"], ["claude"])
         self.assertIn("--profile write", header["instead"])
         self.assertIn("unverified draft", header["why"])
 
@@ -215,7 +230,8 @@ class ClaudeLimit(Sandbox):
     def test_a_used_up_account_limit_refuses_every_claude_model(self):
         out = self.cli_json("start", *CLAUDE_RUN, "x", env=self.usage(100), expect=1)
         self.assertEqual((out["error"], out["source"]), ("quota_exhausted", "claude -p /usage"))
-        self.assertIn("start --engine codex", out["instead"])
+        self.assertIn("start --engine <engine>", out["instead"])
+        self.assertEqual(out["engines"], ["codex"])
 
     def test_a_model_scoped_limit_refuses_only_that_model(self):
         env = self.usage(100, scope="Fable")

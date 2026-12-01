@@ -18,6 +18,8 @@ from delegate.registry import TERMINAL, close, confirm, enqueue, is_live, iter_r
 from delegate.util import invocation, iso, now, timings
 
 NAME = "claude"
+# What the engine calls the conversation a run continues, in messages.
+NOUN = "session"
 # Whether a run can ask for the priority service tier (`--priority`).
 TAKES_PRIORITY = False
 STDIN = "pipe"

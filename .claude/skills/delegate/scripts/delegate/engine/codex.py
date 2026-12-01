@@ -15,6 +15,8 @@ from delegate.registry import TERMINAL, registry_args, update_meta, worker_alive
 from delegate.util import clip, invocation, iso, nfc, now
 
 NAME = "codex"
+# What the engine calls the conversation a run continues, in messages.
+NOUN = "thread"
 # Whether a run can ask for the priority service tier (`--priority`).
 TAKES_PRIORITY = True
 STDIN = "devnull"

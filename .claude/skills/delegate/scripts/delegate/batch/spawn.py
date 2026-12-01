@@ -12,6 +12,8 @@ from delegate.registry import find_run, newest_on, read_meta, update_slot
 from delegate.runs import WRITERS, create_run, resume, start_reply
 
 ROW_DROP = ("next", "events", "note")
+# What a refusal says about the way over, kept in the member's row: what to run instead, the engines a handover can choose from, and when a used-up limit resets.
+WAY_OVER = ("instead", "or", "why", "engines", "resets_at", "detail")
 
 
 def member_flags(task, defaults, engine):
@@ -108,7 +110,7 @@ def start_member(runs_dir, group, generation, size, plan, defaults, caller_cwd, 
     except Refusal as e:
         slot["error"] = e.message
         # A refusal's `run_id` is an existing run it names (a live one on the same session), never one this member started.
-        return slot, {"index": plan["index"], "label": plan["label"], "engine": plan.get("engine"), "run_id": None, "error": e.message, **({"instead": e.fields["instead"]} if "instead" in e.fields else {}), **({"existing_run_id": e.fields["run_id"]} if e.fields.get("run_id") else {})}
+        return slot, {"index": plan["index"], "label": plan["label"], "engine": plan.get("engine"), "run_id": None, "error": e.message, **{k: e.fields[k] for k in WAY_OVER if k in e.fields}, **({"existing_run_id": e.fields["run_id"]} if e.fields.get("run_id") else {})}
     except Exception as e:  # One member's unexpected failure must not take the slots of the others with it.
         slot["error"] = f"{type(e).__name__}: {e}"
         return slot, {"index": plan["index"], "label": plan["label"], "engine": plan.get("engine"), "run_id": None, "error": slot["error"]}

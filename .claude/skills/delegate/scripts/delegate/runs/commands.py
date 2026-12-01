@@ -31,7 +31,7 @@ def other_engine_instead(previous, wanted, runs_dir):
     cwd = previous.get("cwd")
     return {
         "instead": [invocation("result", "--run", previous["run_id"], *extra), invocation("start", "--engine", wanted, "--model", "<model>", "--effort", "<effort>", "--profile", (previous.get("settings") or {}).get("profile") or "<profile>", "--cwd", cwd, "<prompt>", *extra)],
-        "why": f"run {previous['run_id']} is a {previous.get('engine')} {('session' if previous.get('engine') == 'claude' else 'thread')}, which {wanted} cannot continue: read what it concluded with `result`, then start a {wanted} worker in the same directory with a brief that says where the previous worker stopped, what its last message said, and that any change it left is an unverified draft",
+        "why": f"run {previous['run_id']} is a {previous.get('engine')} {adapter(previous.get('engine')).NOUN}, which {wanted} cannot continue: read what it concluded with `result`, then start a {wanted} worker in the same directory with a brief that says where the previous worker stopped, what its last message said, and that any change it left is an unverified draft",
     }
 
 
@@ -58,7 +58,7 @@ def resume(*, ref, prompt, cwd, flags, engine=None, label=None, timeout=None, ru
             raise Refusal(f"{ref} is a {newest.get('engine')} run; --engine {engine} cannot continue it", arguments=True, help="resume --help", **other_engine_instead(newest, engine, registry))
         engine = newest["engine"]
         if not newest.get("native_id"):
-            raise Refusal(f"run {newest['run_id']} has no {('session' if engine == 'claude' else 'thread')} id, so there is nothing to resume; `status --run` shows why", run_id=newest["run_id"], state=newest.get("state"))
+            raise Refusal(f"run {newest['run_id']} has no {adapter(engine).NOUN} id, so there is nothing to resume; `status --run` shows why", run_id=newest["run_id"], state=newest.get("state"))
         native_id = newest["native_id"]
     else:
         if not engine:
