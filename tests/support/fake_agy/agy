@@ -16,6 +16,8 @@ It records every session (argv, cwd, environment, the stdin messages it read) un
   linger:N          after stdin closes, stay alive N seconds as agy does for a background task
   ignore_sigint     sit through SIGINT
 
+$FAKE_AGY_DELAY makes every turn take that many seconds before it answers (stoppable), so a session can watch a run that is live.
+
 A model named in $FAKE_AGY_BAD_MODELS (comma-separated; default "no-such-model") gets the captured bad-model result with no init, and exit 1. SIGINT ends the turn with the captured interrupted result and exit 1. A message starting with `/` while --disable-slash-commands is absent ends the session with an ERROR result carrying the previous turn's answer, and exit 2.
 
 `agy models` prints $FAKE_AGY_MODELS_FILE or models.txt ($FAKE_AGY_MODELS=fail exits 1). `agy -p /usage --output-format json` prints $FAKE_AGY_USAGE_FILE or usage.json ($FAKE_AGY_USAGE=fail exits 1, =auth prints the sign-in prompt and waits; $FAKE_AGY_USAGE_EXIT sets the exit code after printing). `agy --version` prints $FAKE_AGY_VERSION (default 1.5.20).
@@ -227,6 +229,8 @@ def session(argv):
         emit(step_event(T_USER))
         state["index"] += 1
         if marks.get("silent") and not wait(float(marks["silent"])):
+            return interrupted()
+        if os.environ.get("FAKE_AGY_DELAY") and not wait(float(os.environ["FAKE_AGY_DELAY"])):
             return interrupted()
         if marks.get("sleep"):
             emit(tool(T_CMD_ACTIVE, "run_command", {"CommandLine": f"sleep {marks['sleep']}"}))
