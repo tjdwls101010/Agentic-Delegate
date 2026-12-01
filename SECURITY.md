@@ -6,7 +6,8 @@ Report it privately through GitHub's private vulnerability reporting on this rep
 
 ## What the skill trusts
 
-- Workers run as you, on your Mac, with your Codex and Claude Code logins. A worker can do whatever its profile allows: `read-only` and `write` run inside each engine's sandbox, `full` does not (Codex runs with no sandbox; Claude Code runs in auto mode, where a classifier reviews each call).
+- Workers run as you, on your Mac, with your Codex, Claude Code and Antigravity logins. A worker can do whatever its profile allows: `read-only` and `write` run inside each engine's sandbox, `full` does not (Codex and agy run with no sandbox; Claude Code runs in auto mode, where a classifier reviews each call).
 - A Claude worker inherits your whole Claude Code environment — CLAUDE.md files, skills, hooks, plugins, MCP servers. Hooks, MCP tools and web fetches run outside the sandbox under your own permission rules, on every profile.
+- An agy worker reads the AGENTS.md and GEMINI.md files of its repository and your global ones under `~/.gemini`, and runs your Antigravity hooks and plugins. Its web search works on every profile; your agy settings' deny rules still apply, and their allow rules are replaced by the profile's on `read-only` and `write`.
 - The registry (`.delegate-runs/` in the repository's main checkout) holds prompts, events and results in plain files readable by your user.
 - `schedule` commits the prompt to the repository's default branch and runs it on a self-hosted runner on this Mac. In a public repository anyone's pull request could run code on that runner, so `schedule` refuses a public repository unless `--public-ok` is given.

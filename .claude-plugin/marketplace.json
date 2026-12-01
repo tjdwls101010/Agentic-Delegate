@@ -1,13 +1,13 @@
 {
   "name": "agentic-delegate",
   "owner": {"name": "tjdwls101010", "url": "https://github.com/tjdwls101010"},
-  "metadata": {"description": "The delegate plugin: GPT and Claude workers as managed subagents in Claude Code."},
+  "metadata": {"description": "The delegate plugin: GPT, Claude and Gemini workers as managed subagents in Claude Code."},
   "plugins": [
     {
       "name": "delegate",
       "source": "./",
-      "description": "Background workers on two engines — GPT through the local Codex CLI, Claude through headless Claude Code — managed like subagents.",
-      "version": "0.1.1",
+      "description": "Background workers on three engines — GPT through the Codex CLI, Claude through headless Claude Code, Gemini or Claude models through Google's Antigravity CLI — managed like subagents.",
+      "version": "0.2.0",
       "license": "Apache-2.0"
     }
   ]

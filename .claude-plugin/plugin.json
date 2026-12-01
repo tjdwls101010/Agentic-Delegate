@@ -1,11 +1,11 @@
 {
   "name": "delegate",
-  "version": "0.1.1",
-  "description": "Background workers on two engines — GPT through the local Codex CLI, Claude through headless Claude Code — managed like subagents: start, watch, steer, stop, resume, mixed groups, results, usage limits, and scheduled Claude workers.",
+  "version": "0.2.0",
+  "description": "Background workers on three engines — GPT through the Codex CLI, Claude through headless Claude Code, Gemini or Claude models through Google's Antigravity CLI — managed like subagents: start, watch, steer, stop, resume, mixed groups, results, usage limits, and scheduled Claude workers.",
   "author": {"name": "tjdwls101010", "url": "https://github.com/tjdwls101010"},
   "homepage": "https://github.com/tjdwls101010/Agentic-Delegate",
   "repository": "https://github.com/tjdwls101010/Agentic-Delegate",
   "license": "Apache-2.0",
-  "keywords": ["codex", "gpt", "subagent", "delegate", "headless", "workers"],
+  "keywords": ["codex", "gpt", "gemini", "antigravity", "agy", "subagent", "delegate", "headless", "workers"],
   "skills": ["./.claude/skills/"]
 }

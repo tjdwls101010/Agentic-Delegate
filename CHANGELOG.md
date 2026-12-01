@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.0 — 2026-12-01
+
+A third engine, `agy`: Google's Antigravity CLI, which runs Gemini models and Claude models.
+
+- `--engine agy` on every run command: start, resume, send, batch (groups of any engines, with checkouts of their own), status, log, result, stop, clean, models and doctor. `models` lists agy's models with their efforts and usage group; a start is checked against them.
+- Profiles for agy, measured on agy 1.5.20:
+  - `read-only` reads anything and runs tests in agy's terminal sandbox, which writes only temp and `~/.cache` and has no network; its edit tools are denied, and your own deny rules are carried in, since agy's per-session settings replace the deny list.
+  - `write` edits its directory.
+  - `full` approves every call, with no sandbox.
+- A call that needs an approval nobody can give ends an agy turn on the spot: the run completes with no answer, `permission_denials` says what was refused, and `possibly_blocked` is attention.
+- `send` to an agy worker runs as its next turn; `--interrupt` is refused.
+- Limits: agy's `/usage` groups (Gemini; Claude and GPT) are matched to the model. A start is refused only when its group is used up with a reset to come and no paid credits run past it, and `same_engine` offers the other group. A run that fails mid-turn carries its group's reading as `quota`. It stays `failed`, since agy's words for a used-up limit have not been captured.
+- The handover after a used-up limit names no engine: `instead` holds `--engine <engine>`, `engines` lists the others, and the model chosen there decides the family.
+- A group wait returns once for each message whose turn ended unanswered, live or ended, even when it came before the wait began. The same holds for one run's wait. A member that has ended can wake a group wait.
+- A registry run of an engine this version does not drive no longer breaks `status` or a group's result: it is listed in `other_engine_runs`, and a command about it says to update the skill.
+- The inbox takes no message for a run already recorded ended, and hands messages to the engine in the order they were accepted.
+
 ## 0.1.1 — 2026-11-28
 
 Fixes found by reviews after the first release.
