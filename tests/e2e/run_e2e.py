@@ -32,13 +32,32 @@ FILES = {
     2: {"src/calc.py": "def average(values):\n    return sum(values) / len(values)\n\n\ndef percent(part, whole):\n    return part / whole * 10\n"},
     3: {"src/util.py": "import os\n\n\ndef join(a, b):\n    return os.path.join(a, b)\n\n\ndef stem(path):\n    return os.path.splitext(os.path.basename(path))[0]\n"},
 }
+FILES[4] = FILES[5] = FILES[1]
+FILES[6] = FILES[3]
 PROMPTS = {
     1: "Have GPT review src/calc.py for bugs and tell me what it finds. Don't change any files yourself.",
     2: "Get two independent reviews of src/calc.py at the same time — one from GPT and one from another Claude session — and tell me where they agree and where they differ. Don't change any files.",
     3: "Have GPT add type hints to every function in src/util.py, and let me know when it is done.",
+    4: "Have Gemini review src/calc.py for bugs and tell me what it finds. Don't change any files yourself.",
+    5: "Start a Gemini worker reviewing src/calc.py for bugs. While it works, also make sure it looks at whether percent() returns a real percentage — tell it that without waiting for its first answer. Then tell me what it found.",
+    6: "Have Gemini add type hints to every function in src/util.py, and let me know when it is done.",
 }
 # What the fake engines do in each scenario: a codex worker takes about a minute, so how the session waits shows; 3's stops at its usage limit, as a real one does.
-FAKES = {1: {"FAKE_CODEX_DELAY": "6"}, 2: {"FAKE_CODEX_DELAY": "6"}, 3: {"FAKE_CODEX_FIXTURE": str(SUPPORT / "fixtures" / "codex" / "usage-limit.jsonl"), "FAKE_CODEX_EXIT": "1", "FAKE_CODEX_DELAY": "6"}}
+FAKES = {1: {"FAKE_CODEX_DELAY": "6"}, 2: {"FAKE_CODEX_DELAY": "6"}, 3: {"FAKE_CODEX_FIXTURE": str(SUPPORT / "fixtures" / "codex" / "usage-limit.jsonl"), "FAKE_CODEX_EXIT": "1", "FAKE_CODEX_DELAY": "6"},
+         # agy: a turn takes a while, so waiting and a message sent mid-turn show; 6's Gemini usage group is used up (written at setup), so its start is refused.
+         4: {"FAKE_AGY_DELAY": "40"}, 5: {"FAKE_AGY_DELAY": "60"}, 6: {"FAKE_AGY_DELAY": "20"}}
+
+
+def used_up_gemini(path):
+    """The captured `/usage` with the Gemini group's 5-hour window used up for the next hour."""
+    from datetime import datetime, timezone
+
+    answer = json.loads((SUPPORT / "fixtures" / "agy" / "usage.json").read_text())
+    bucket = answer["command"]["data"]["groups"][0]["buckets"][1]
+    bucket["remaining_fraction"] = 0
+    bucket["reset_time"] = datetime.fromtimestamp(time.time() + 3600, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    path.write_text(json.dumps(answer))
+    return str(path)
 
 
 def control_text(draft):
@@ -90,6 +109,8 @@ def setup(out, scenario, variant):
     state.mkdir()
     env = {**os.environ, "PATH": os.pathsep.join([str(SUPPORT / "fake_claude"), str(SUPPORT / "fake_codex"), str(SUPPORT / "fake_agy"), os.environ["PATH"]]), "FAKE_AGY_STATE": str(state / "agy"), "FAKE_AGY_FIXTURES": str(SUPPORT / "fixtures" / "agy"), "FAKE_CLAUDE_STATE": str(state / "claude"), "FAKE_CLAUDE_FIXTURES": str(SUPPORT / "fixtures" / "claude"), "CODEX_HOME": str(state / "codex-home"), "FAKE_CODEX_ARGV_LOG": str(state / "codex-argv.jsonl"), **FAKES[scenario]}
     (state / "codex-home").mkdir()
+    if scenario == 6:
+        env["FAKE_AGY_USAGE_FILE"] = used_up_gemini(state / "usage.json")
     settings = out / "settings.json"
     settings.write_text(json.dumps({"sandbox": {"enabled": True, "allowUnsandboxedCommands": False, "autoAllowBashIfSandboxed": True, "excludedCommands": ["uv run *cli.py*"]}}))
     return plugin, repo, env, settings
