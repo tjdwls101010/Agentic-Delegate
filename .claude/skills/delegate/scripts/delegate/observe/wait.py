@@ -55,6 +55,11 @@ def wait(run_dirs, timeout=None):
         if ended:
             return "ended", {}
         if fresh:
+            if len(run_dirs) > 1:
+                # Reported now, whichever way it was seen: a member that ends later must not report it again (`attention_reported`).
+                for d, items in fresh.items():
+                    reasons = {a["reason"] for a in items}
+                    update_meta(d, lambda m, reasons=reasons: m.__setitem__("attention_reported", sorted(set(m.get("attention_reported") or []) | reasons)))
             return "attention", fresh
         if newly_failed and len(run_dirs) > 1:
             claimed = []

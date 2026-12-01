@@ -99,7 +99,7 @@ def model_list():
     path = shutil.which("agy")
     if path:
         try:
-            proc = subprocess.run([path, "models"], capture_output=True, text=True, timeout=MODELS_SECONDS, stdin=subprocess.DEVNULL)
+            proc = subprocess.run([path, "models"], capture_output=True, text=True, errors="replace", timeout=MODELS_SECONDS, stdin=subprocess.DEVNULL)
             if proc.returncode == 0:
                 _MODELS[0] = parse_models(proc.stdout) or None
         except (OSError, subprocess.TimeoutExpired):
@@ -119,6 +119,8 @@ def _time(text):
 def parse_usage(answer):
     """`/usage`'s groups in the skill's terms: per group its `name`, `models` (the display names its description lists) and `windows` (`window` 5h or weekly, `used_percent`, `used_up` — decided on the fraction left, not the rounded percent —, `resets_at` in epoch seconds, None for a bucket never used, whose reset is the epoch). None when the answer holds no groups or is not the shape captured: a reading this skill cannot read is no reading."""
     try:
+        if answer.get("status") != "SUCCESS":
+            return None
         groups = answer["command"]["data"]["groups"]
         if not isinstance(groups, list):
             return None
@@ -129,7 +131,8 @@ def parse_usage(answer):
             windows = []
             for b in g.get("buckets") or []:
                 left = b.get("remaining_fraction")
-                if isinstance(left, bool) or not isinstance(left, (int, float)) or not isinstance(b.get("window"), str):
+                # A fraction outside [0, 1] (NaN included) or a window this skill does not know is not a reading.
+                if isinstance(left, bool) or not isinstance(left, (int, float)) or not 0 <= left <= 1 or b.get("window") not in ("5h", "weekly"):
                     return None
                 windows.append({"window": b["window"], "used_percent": round((1 - left) * 100, 1), "used_up": left <= 0, "resets_at": _time(b.get("reset_time")) if isinstance(b.get("reset_time"), str) else None})
             if not isinstance(g.get("name"), str):
@@ -146,7 +149,7 @@ def usage():
     if not path:
         return {"error": "agy is not on PATH", "auth_required": False}
     try:
-        proc = subprocess.run([path, "-p", "/usage", "--output-format", "json"], capture_output=True, text=True, timeout=USAGE_SECONDS, stdin=subprocess.DEVNULL)
+        proc = subprocess.run([path, "-p", "/usage", "--output-format", "json"], capture_output=True, text=True, errors="replace", timeout=USAGE_SECONDS, stdin=subprocess.DEVNULL)
         out, err, code = proc.stdout or "", proc.stderr or "", proc.returncode
     except subprocess.TimeoutExpired as e:
         out = e.stdout.decode("utf-8", "replace") if isinstance(e.stdout, bytes) else (e.stdout or "")

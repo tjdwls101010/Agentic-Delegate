@@ -151,7 +151,12 @@ class Limits(Sandbox):
 
     def test_a_malformed_reading_is_unknown_not_a_crash(self):
         path = self.root / "bad.json"
-        for bad in ({"command": {"data": {"groups": [None]}}}, {"command": {"data": {"groups": [{"name": "G", "description": 5, "buckets": [None, {"remaining_fraction": "x", "reset_time": 7}]}]}}}):
+        good = json.loads((AGY_FIXTURES / "usage.json").read_text())
+        error_envelope = {**json.loads(usage_file(self.root / "e.json", empty={("Gemini Models", "5h")}) and (self.root / "e.json").read_text()), "status": "ERROR"}
+        odd_window = json.loads(usage_file(self.root / "w.json", empty={("Gemini Models", "5h")}) and (self.root / "w.json").read_text())
+        odd_window["command"]["data"]["groups"][0]["buckets"][1]["window"] = "daily"
+        nan_room = json.loads(json.dumps(good).replace('"remaining_fraction":0.9929615259170532', '"remaining_fraction":NaN'))
+        for bad in (error_envelope, odd_window, nan_room, {"command": {"data": {"groups": [None]}}}, {"command": {"data": {"groups": [{"name": "G", "description": 5, "buckets": [None, {"remaining_fraction": "x", "reset_time": 7}]}]}}}):
             path.write_text(json.dumps(bad))
             env = {"FAKE_AGY_USAGE_FILE": str(path)}
             self.wait_state(self.cli_json("start", *AGY_RUN, "x", env=env)["run_id"], env=env)
