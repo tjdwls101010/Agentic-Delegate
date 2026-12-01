@@ -49,10 +49,13 @@ def wait(run_dirs, timeout=None):
     Attention already present when the wait begins does not end it, so waiting again waits for something new; in a wait on several runs, attention that names messages (a turn that ended unanswered) ends it once per message, live or ended, even when it came before the wait began, and never twice even for two waits under way at once; a stall counts afresh from the start of the wait. A failure ends a wait on several runs at once, since the others may be worth stopping or redirecting while they still run (a group whose codex member ran out of its limit) — each failure once: a wait that returns for it marks it reported on the run, so a failure that came between two waits, or before the first, is still returned by the next one, and none is returned twice, even by two waits under way at once."""
     t = timings()
     began = now()
-    seen, failed_before = {}, set()
+    seen, seen_keys, failed_before = {}, {}, set()
     for d in run_dirs:
         meta, v = load(d)
-        seen[d] = {a["reason"] for a in attention(meta, v, last_event_at(d, meta), began) if a["reason"] != "stalled"}
+        at_start = attention(meta, v, last_event_at(d, meta), began)
+        seen[d] = {a["reason"] for a in at_start if a["reason"] != "stalled"}
+        # For a single run, attention that names messages is new when it names a message it did not name when the wait began.
+        seen_keys[d] = set().union(*(keys(a) or set() for a in at_start))
         if failed(meta) and meta.get("failure_reported"):
             failed_before.add(d)
     while True:
@@ -71,7 +74,9 @@ def wait(run_dirs, timeout=None):
             seen[d] &= reasons
             many = len(run_dirs) > 1
             # In a wait on several runs, attention that names messages is reported once per message, by whichever wait claims it first; the rest keeps the one-run rule: new since the wait began.
-            new = [a for a in current if not (many and keys(a)) and a["reason"] not in seen[d]] if meta.get("state") not in TERMINAL else []
+            new = [a for a in current if not keys(a) and a["reason"] not in seen[d]] if meta.get("state") not in TERMINAL else []
+            if not many and meta.get("state") not in TERMINAL:
+                new += [a for a in current if keys(a) and keys(a) - seen_keys[d]]
             tracked = [a for a in current if many and keys(a)]
             if tracked:
                 candidates[d] = (meta, tracked)

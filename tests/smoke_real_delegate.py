@@ -183,6 +183,16 @@ class RealAgy(RealProject):
         _, answer = self.waited(resumed)
         self.assertIn("back", answer.lower())
 
+    def test_send_runs_as_the_next_turn(self):
+        live = self.start("agy", "Run the shell command `sleep 20` with your shell tool, then reply with exactly the word: first", "--profile", "read-only")
+        time.sleep(12)
+        sent = json.loads(self.cli("send", live["run_id"], "Reply with exactly the word: second"))
+        self.assertTrue(sent["delivered"], sent)
+        header, answer = self.waited(live)
+        self.assertIn("second", answer.lower())
+        self.assertEqual(header["turns"], 2)
+        self.assertEqual([m["uuid"] for m in header["answered"]], [sent["message_uuid"]])
+
     def test_models_and_doctor(self):
         models = json.loads(self.cli("models", "--engine", "agy"))["engines"]["agy"]
         self.assertIn(AGY_MODEL, {m["model"] for m in models["models"]} | {s for m in models["models"] for s in m["slugs"]})

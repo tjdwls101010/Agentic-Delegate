@@ -15,7 +15,7 @@ from delegate.agy_cli import EFFORTS, EXPECTED_PERMISSION, PROFILES, VERIFIED_VE
 from delegate.claude_cli import PARENT_IDENTITY
 from delegate.errors import Refusal
 from delegate.git import add_detached
-from delegate.registry import TERMINAL, close, enqueue, registry_args, take, update_meta, worker_alive
+from delegate.registry import TERMINAL, close, enqueue, is_live, newest_on, read_meta, reap, registry_args, supervisor_alive, take, update_meta, worker_alive
 from delegate.util import invocation, iso, now, timings
 
 from .stdin import StdinWriter
@@ -179,14 +179,63 @@ def reply_fields(meta):
 
 
 def live_instead(run_id, meta, runs_dir):
+    """What to do instead of starting another run on a conversation that has a live one: send to it while its stdin is open; otherwise wait for it, or stop it first."""
     extra = registry_args(runs_dir)
+    if meta.get("state") in ("starting", "running") and meta.get("stdin_open") and supervisor_alive(meta):
+        return {"instead": invocation("send", run_id, "<message>", *extra), "why": "the run is live and still reads messages: one sent now runs as its next turn"}
     return {"instead": invocation("result", "--run", run_id, "--wait", *extra), "or": f"{invocation('stop', '--run', run_id, *extra)}, then resume", "why": "two sessions on one conversation would mix their turns; wait for this one, or stop it (the conversation stays resumable) and resume"}
 
 
-def send(run_dir, meta, message, *, interrupt, runs_dir):
+SEND_LIMIT = 16
+
+
+def send_instead(run_id, meta, runs_dir):
+    """What to do instead of a send the run cannot take: never pointing back at send unless another run of the conversation is live and reading."""
     extra = registry_args(runs_dir)
+    if meta.get("state") in TERMINAL and not worker_alive(meta):
+        newest_dir = newest_on(runs_dir, NAME, meta["native_id"]) if meta.get("native_id") else None
+        newest = reap(newest_dir) if newest_dir else meta
+        if newest.get("run_id") != run_id and is_live(newest):
+            return {**live_instead(newest["run_id"], newest, runs_dir), "why": f"run {run_id} has ended, but its conversation goes on in the live run {newest['run_id']}"}
+        if not meta.get("native_id"):
+            return {"instead": invocation("status", "--run", run_id, *extra), "why": "the run ended before agy named its conversation, so there is nothing to resume: its status says why it failed; start a new run with the message"}
+        return {"instead": invocation("resume", run_id, "<message>", *extra), "why": "the run has ended; resume continues its conversation"}
+    return {"instead": invocation("result", "--run", run_id, "--wait", *extra), "or": f"{invocation('stop', '--run', run_id, *extra)}, then resume", "why": "the run no longer reads messages: every message it took has its answer, or its supervisor is gone"}
+
+
+def send(run_dir, meta, message, *, interrupt, runs_dir):
+    """Queue `message` for a live run whose stdin is still open and wait briefly for the supervisor to write it. agy runs it as the next turn, after the one under way; it has no way to end a turn for a message, so `interrupt` is refused."""
+    import time as _time
+
     run_id = meta["run_id"]
-    raise Refusal(f"run {run_id} is an agy run, which this skill does not yet write messages into", run_id=run_id, state=meta.get("state"), instead=invocation("result", "--run", run_id, "--wait", *extra), **{"or": f"{invocation('stop', '--run', run_id, *extra)}, then {invocation('resume', run_id, '<message>', *extra)}"}, why="wait for the answer, or stop the turn (its conversation stays resumable) and resume with the message")
+    extra = registry_args(runs_dir)
+    if meta.get("state") in TERMINAL or not meta.get("stdin_open") or not supervisor_alive(meta):
+        raise Refusal(f"run {run_id} is {meta.get('state')} and no longer reads messages", run_id=run_id, state=meta.get("state"), **send_instead(run_id, meta, runs_dir))
+    if interrupt:
+        # Stop-then-resume needs the conversation id, which agy names only at its init.
+        way = {"or": f"{invocation('stop', '--run', run_id, *extra)}, then {invocation('resume', run_id, '<message>', *extra)}"} if meta.get("native_id") else {}
+        raise Refusal(f"run {run_id} is an agy run, which cannot end a turn for a message", run_id=run_id, state=meta.get("state"), instead=invocation("result", "--run", run_id, "--wait", *extra), **way, why="agy runs a message only after the turn under way ends; send it without --interrupt to have it run next, or stop the turn (the conversation stays resumable) and resume with it")
+    if meta.get("state") in TERMINAL or not meta.get("stdin_open") or not supervisor_alive(meta):
+        raise Refusal(f"run {run_id} is {meta.get('state')} and no longer reads messages", run_id=run_id, state=meta.get("state"), **send_instead(run_id, meta, runs_dir))
+    uid = str(uuidlib.uuid4())
+    why = enqueue(run_dir, uid, message, priority="next", kind="send", limit=SEND_LIMIT)
+    if why == "closed":
+        meta = reap(run_dir)
+        raise Refusal(f"run {run_id} closed its stdin before the message could be queued", run_id=run_id, state=meta.get("state"), **send_instead(run_id, meta, runs_dir))
+    if why == "limit":
+        raise Refusal(f"run {run_id} already took {SEND_LIMIT} messages, the most one run accepts", run_id=run_id, instead=f"{invocation('result', '--run', run_id, '--wait', *extra)}, then resume", why="start another turn with resume once this run ends")
+    end = now() + timings()["send_wait"]
+    delivered = False
+    while now() < end:
+        m = next((x for x in read_meta(run_dir).get("messages") or [] if x.get("uuid") == uid), None)
+        if m and m.get("delivered_at"):
+            delivered = True
+            break
+        _time.sleep(0.05)
+    reply = {"run_id": run_id, "engine": NAME, "message_uuid": uid, "priority": "next", "delivered": delivered}
+    if not delivered:
+        reply["note"] = "queued but not yet written to agy; `status --run` shows it under `undelivered` if the supervisor dies first"
+    return reply
 
 
 def is_worker_command(command):
@@ -348,7 +397,22 @@ def view(run_dir, meta):
     cwd = init.get("cwd") or meta.get("cwd")
     messages = meta.get("messages") or []
     blocked = [messages[n - 1]["uuid"] if n - 1 < len(messages) else f"turn {n}" for n in blocked_turns(summary)]
+    # agy answers the messages written to it one turn each, in order: the n-th result is the n-th written message's.
+    # Written in full: a message whose write has not finished has no turn yet.
+    written = [m for m in messages if m.get("delivered_at") is not None]
+    handed = sum(1 for m in messages if m.get("after_line") is not None)
+    # A blocked turn is settled once the answer is decided or another message follows it; until then the run may be about to end on it.
+    settled_blocked = [messages[n - 1]["uuid"] for n in blocked_turns(summary) if n - 1 < len(messages) and (decided or n < handed)]
+    ok = {n for n, r in enumerate(summary["results"]) if r["status"] == "SUCCESS"}
+    answered_idx = max(ok) if ok else None
+    # Unanswered: a written message whose turn ended without SUCCESS, and, once the answer is decided, every one still without a result.
+    settled = len(written) if decided else len(summary["results"])
+    unanswered = [m for n, m in enumerate(written) if n < settled and n not in ok]
+    heads = lambda ms: [{"uuid": m.get("uuid"), "head": (m.get("head") or "")[:80]} for m in ms]
     header = {
+        "answered": heads([written[answered_idx]]) if answered_idx is not None and answered_idx < len(written) else [],
+        "unanswered": heads(unanswered),
+        "last_message_unanswered": bool(written) and written[-1] in unanswered,
         "permission_denials": summary["denials"],
         "possibly_blocked": blocked or None,
         "files_changed_note": FILES_NOTE,
@@ -366,6 +430,7 @@ def view(run_dir, meta):
         "tool_calls": summary["tool_calls"],
         "turns": last["num_turns"] if last else None,
         "messages": len(messages),
+        "unanswered": [m.get("uuid") for m in unanswered],
         "undelivered": meta.get("undelivered") or [],
         "stdin_open": bool(meta.get("stdin_open")) and live,
         "profile_exceptions": meta.get("profile_exceptions") or [],
@@ -397,7 +462,7 @@ def view(run_dir, meta):
         "header": header,
         "row": row,
         "native_id": summary["conversation_id"],
-        "_blocked": blocked,
+        "_blocked": settled_blocked,
     }
 
 
@@ -407,8 +472,8 @@ def attention(meta, v, at):
     out = []
     if meta.get("state") == "finishing" and meta.get("finishing_since") and at - meta["finishing_since"] >= t["finishing_attention"]:
         out.append({"reason": "finishing", "since": iso(meta["finishing_since"]), "note": "the answer is in; agy is still running a background task of the turn"})
-    # Once the answer is decided: agy's result comes a moment before its session ends, and a wait that returned on it then would print a run still running.
-    if v["_blocked"] and v["decided"]:
+    # Once settled: agy's result comes a moment before its session ends, and a wait that returned on the run's last turn then would print a run still running.
+    if v["_blocked"]:
         out.append({"reason": "possibly_blocked", "uuids": v["_blocked"], "note": BLOCKED_NOTE})
     return out
 
