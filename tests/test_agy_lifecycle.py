@@ -9,7 +9,7 @@ import json
 import os
 import time
 
-from support.harness import AGY_RUN, CLAUDE_RUN, CODEX_RUN, FAST_TIMINGS, Sandbox, engine
+from support.harness import AGY_FIXTURES, AGY_RUN, CLAUDE_RUN, CODEX_RUN, FAST_TIMINGS, Sandbox, engine
 
 
 class AgyCase(Sandbox):
@@ -71,6 +71,22 @@ class Endings(AgyCase):
         header, _ = self.result_view("--run", out["run_id"])
         self.assertEqual(header["quota"]["scope"], "Gemini Models")
         self.assertEqual(header["quota"]["state"], "ok", "a diagnosis only: the run stays failed")
+
+    def test_the_answer_is_the_last_successful_turn(self):
+        """PR① GPT review: a session whose last result is an ERROR keeps the answer of its last SUCCESS turn (from schema.jsonl, with the captured interrupted result after it)."""
+        a = engine("delegate.engine").adapter("agy")
+        run = self.root / "r"
+        run.mkdir()
+        lines = (AGY_FIXTURES / "schema.jsonl").read_text().splitlines() + [l for l in (AGY_FIXTURES / "sigint.jsonl").read_text().splitlines() if '"event":"result"' in l]
+        (run / "events.jsonl").write_text("\n".join(lines) + "\n")
+        meta = {"state": "interrupted", "settings": {"schema_text": "{}", "model": "m"}, "messages": []}
+        v = a.view(run, meta)
+        self.assertEqual((v["json"], v["text"]), ({"answer": 25}, '{"answer":25}\n'))
+
+    def test_a_turn_that_did_not_succeed_is_never_finishing(self):
+        out = self.agy("start", "x [[fake:waiting]] [[fake:linger:4]]")
+        self.assertEqual(self.wait_state(out["run_id"], timeout=30)["state"], "failed")
+        self.assertNotIn("finishing_since", self.meta(out["run_id"]))
 
     def test_a_waiting_turn_fails(self):
         row = self.wait_state(self.agy("start", "x [[fake:waiting]]")["run_id"])

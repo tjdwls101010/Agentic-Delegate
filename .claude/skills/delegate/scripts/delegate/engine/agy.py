@@ -219,6 +219,7 @@ class Driver:
         self.seen_init = False
         self.stdin_open = True
         self.closed_at = None
+        self.last_status = None
         self.finishing = False
         self.profile = meta["settings"]["profile"]
         self.writer = StdinWriter(proc.stdin, lambda e: log(run_dir, f"stdin write failed: {e}"), lambda uid: confirm_written(run_dir, uid))
@@ -235,6 +236,7 @@ class Driver:
             self.cid = self.cid or e.get("conversation_id")
         elif e.get("event") == "result":
             self.results += 1
+            self.last_status = (e.get("result") or {}).get("status")
             self.cid = self.cid or (e.get("result") or {}).get("conversation_id") or None
 
     def after_feed(self, e):
@@ -267,7 +269,7 @@ class Driver:
             except (BrokenPipeError, OSError) as e:
                 log(run_dir, f"stdin write failed: {e}")
         with self.pump.lock:
-            init, cid = self.init, self.cid
+            init, cid, last_status = self.init, self.cid, self.last_status
         if init and not self.seen_init:
             self.seen_init = True
             changes = {"init": init, "native_id": cid, "state": "running", "mode_mismatch": init["permission_mode"] != EXPECTED_PERMISSION.get(self.profile)}
@@ -278,8 +280,8 @@ class Driver:
                 self.closed_at = now()
                 log(run_dir, "stdin closed")
                 self.writer.close()
-        elif not self.finishing and self.proc.poll() is None and now() - self.closed_at >= timings()["exit_grace"]:
-            # The answer is in and agy is past the second it takes to exit: it is finishing a background task of the turn.
+        elif not self.finishing and last_status == "SUCCESS" and self.proc.poll() is None and now() - self.closed_at >= timings()["exit_grace"]:
+            # The answer is in (a SUCCESS result) and agy is past the second it takes to exit: it is finishing a background task of the turn.
             self.finishing = True
             update_meta(run_dir, lambda m: m.update({"state": "finishing", "finishing_since": now()}) if m.get("state") not in TERMINAL else None)
 
@@ -338,7 +340,8 @@ def view(run_dir, meta):
     writing = worker_alive(meta)
     decided = (not live and not writing) or meta.get("state") == "finishing" or bool(meta.get("finishing_since"))
     last = summary["results"][-1] if summary["results"] else None
-    chosen = last if last and last["status"] == "SUCCESS" else None
+    # The answer is the last SUCCESS turn's: an ERROR result that ends a session never is. A run with none shows its latest message, as a stopped codex run does.
+    chosen = next((r for r in reversed(summary["results"]) if r["status"] == "SUCCESS"), None)
     text = (chosen["response"] if chosen and decided else (summary["last_message"] or (chosen["response"] if chosen else ""))) or ""
     schema = (meta.get("settings") or {}).get("schema_text") is not None
     init = meta.get("init") or summary["init"] or {}
