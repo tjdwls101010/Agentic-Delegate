@@ -23,7 +23,8 @@ def enqueue(run_dir, uuid, text, *, priority=None, kind="send", limit=None, head
     """Put a message in the inbox while stdin is open. `head` is what listings show of it (default: the text's first 80 characters). Returns None when queued, otherwise why not: `closed`, or `limit` when the run already took `limit` sends."""
     with run_lock(run_dir):
         meta = read_meta(run_dir)
-        if not meta.get("stdin_open"):
+        # A run already recorded ended (an orphan a reaper marked) may still show stdin open; a message taken now would never be written.
+        if not meta.get("stdin_open") or meta.get("state") in TERMINAL:
             return "closed"
         messages = meta.setdefault("messages", [])
         if limit is not None and kind == "send" and sum(1 for m in messages if m.get("kind") == "send") >= limit:
@@ -47,6 +48,9 @@ def take(run_dir, deliver, lines_read):
         if not files:
             return []
         meta = read_meta(run_dir)
+        # In the order the messages were accepted (meta's list), not the payloads' clock-named files: an engine that answers messages in order is matched to them by it.
+        order = {m.get("uuid"): i for i, m in enumerate(meta.get("messages") or [])}
+        files.sort(key=lambda f: order.get(f.name.split("-", 1)[1][:-5], len(order)))
         delivered = []
         for f in files:
             try:
