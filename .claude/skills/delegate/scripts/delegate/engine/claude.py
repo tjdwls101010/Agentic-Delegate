@@ -17,6 +17,8 @@ from delegate.git import branch_exists, main_checkout, startup_snapshot, topleve
 from delegate.registry import TERMINAL, close, confirm, enqueue, is_live, iter_runs, newest_on, read_meta, reap, registry_args, supervisor_alive, take, update_meta, worker_alive
 from delegate.util import invocation, iso, now, timings
 
+from .stdin import StdinWriter
+
 NAME = "claude"
 # What the engine calls the conversation a run continues, in messages.
 NOUN = "session"
@@ -228,56 +230,6 @@ def is_worker_command(command):
 
 
 # -- the supervisor's driver --------------------------------------------------
-
-
-class StdinWriter:
-    """Writes messages to claude's stdin from a thread of its own, so a message bigger than the pipe, which claude has not started reading, never holds up the supervisor's loop (its deadline and stop) or the run's lock. `on_written(uuid)` is called once a message is written and flushed in full. `close()` closes stdin once everything queued is written."""
-
-    def __init__(self, stdin, on_error, on_written):
-        import queue
-
-        self.stdin = stdin
-        self.on_error = on_error
-        self.on_written = on_written
-        self.queue = queue.Queue()
-        self.lock = threading.Lock()
-        self.pending = 0
-        self.thread = threading.Thread(target=self.run, daemon=True)
-        self.thread.start()
-
-    def run(self):
-        while True:
-            item = self.queue.get()
-            if item is None:
-                break
-            uuid, data = item
-            try:
-                self.stdin.write(data)
-                self.stdin.flush()
-            except (BrokenPipeError, OSError) as e:
-                self.on_error(e)
-                break
-            finally:
-                with self.lock:
-                    self.pending -= 1
-            self.on_written(uuid)
-        try:
-            self.stdin.close()
-        except OSError:
-            pass
-
-    def put(self, uuid, data):
-        with self.lock:
-            self.pending += 1
-        self.queue.put((uuid, data))
-
-    def busy(self):
-        """Whether a queued message is not yet fully written."""
-        with self.lock:
-            return self.pending > 0
-
-    def close(self):
-        self.queue.put(None)
 
 
 class Driver:
