@@ -45,9 +45,17 @@ def live_state(meta):
     return "running" if is_live(meta) else meta.get("state")
 
 
+def readable_row(run_dir):
+    """A member's row, or for a run this version cannot read (another engine's) a row that says so."""
+    try:
+        return run_row(run_dir)
+    except Refusal as e:
+        return {"run_id": e.fields.get("run_id"), "engine": e.fields.get("engine"), "state": e.fields.get("state"), "stored_state": e.fields.get("state"), "error": e.message}
+
+
 def group_status(registry, name):
     manifest = group_view(registry, name)
-    members = [(slot, run_row(d) if d else None) for slot, d in member_dirs(registry, manifest)]
+    members = [(slot, readable_row(d) if d else None) for slot, d in member_dirs(registry, manifest)]
     rows = [r for _, r in members if r]
     states = [("running" if r.get("still_writing") else r["stored_state"]) for r in rows] + ["failed"] * sum(1 for _, r in members if r is None)
     return {
@@ -104,7 +112,12 @@ def group_result(registry, name, *, manifest=None, wait_reason=None, fresh=None,
             rows.append({"index": slot["index"], "label": slot.get("label"), "engine": slot.get("engine"), "run_id": None, "state": None, "error": slot.get("error")})
             states.append("failed")
             continue
-        meta, v = load(d)
+        try:
+            meta, v = load(d)
+        except Refusal as e:
+            rows.append({"index": slot["index"], "label": slot.get("label"), "engine": e.fields.get("engine"), "run_id": e.fields.get("run_id"), "state": e.fields.get("state"), "error": e.message})
+            states.append(e.fields.get("state") or "failed")
+            continue
         text = v["text"]
         shown = trim_bytes(text, GROUP_MESSAGE_CAP)
         att = (fresh or {}).get(d) or attention(meta, v, last_event_at(d, meta), now()) or None
