@@ -55,7 +55,8 @@ class Help(unittest.TestCase):
         self.assertIn("\n  stalled      starting, running or finishing with no event for 600 s; advisory, nothing is killed — read `in_progress` beside it\n", out)
         start = subcommand_help("start")
         line = next(l for l in start.splitlines() if l.lstrip().startswith("read-only  codex:"))
-        self.assertIn("claude: reads anything, and runs any shell command inside a sandbox that can write only its TMPDIR and ~/.cache", line, "one profile, both engines, one line")
+        self.assertIn("claude: reads anything, and runs any shell command inside a sandbox that can write only its TMPDIR and ~/.cache", line, "one profile, every engine, one line")
+        self.assertIn("agy: reads anything, its edit tools denied, and runs shell commands in agy's terminal sandbox, which writes only TMPDIR and ~/.cache and has no network", line)
 
     def test_group_wait_names_the_failure_baseline(self):
         """PR④ GPT review: a failure ends a group wait unless a group wait already reported it, even when it came before the wait began (FailuresAroundWaits)."""
@@ -71,6 +72,7 @@ class Help(unittest.TestCase):
     def test_efforts_are_named_per_engine(self):
         """Each engine takes its own efforts, so --effort is checked against the engine chosen, and its help names them."""
         self.assertIn("claude low, medium, high, xhigh or max", subcommand_help("start"))
+        self.assertIn("agy the efforts `models` lists for the model", subcommand_help("start"))
 
 
 class ArgumentErrors(unittest.TestCase):
