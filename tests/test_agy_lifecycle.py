@@ -174,7 +174,7 @@ class StopAndResume(AgyCase):
     def test_one_live_run_per_conversation(self):
         out = self.agy("start", "x [[fake:sleep:30]]")
         refused = self.cli_json("resume", out["run_id"], "y", expect=1)
-        self.assertIn("result --run", refused["instead"])
+        self.assertIn(f"send {out['run_id']}", refused["instead"], "a live run still reading takes the message as its next turn")
         self.cli_json("stop", "--run", out["run_id"])
 
     def test_a_conversation_the_registry_never_saw(self):
@@ -186,13 +186,6 @@ class StopAndResume(AgyCase):
         self.assertIn("conversation id", refused["error"])
         refused = self.cli_json("resume", cid.replace("0f", "1f"), "y", "--engine", "agy", "--profile", "write", "--cwd", str(self.project), expect=2)
         self.assertIn("--model is required", refused["error"])
-
-    def test_send_is_refused_with_the_way_to_do_it(self):
-        out = self.agy("start", "x [[fake:sleep:30]]")
-        refused = self.cli_json("send", out["run_id"], "more", expect=1)
-        self.assertIn("result --run", refused["instead"])
-        self.assertIn("resume", refused["or"])
-        self.cli_json("stop", "--run", out["run_id"])
 
 
 class Schema(AgyCase):
