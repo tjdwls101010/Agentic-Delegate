@@ -135,6 +135,47 @@ class Limits(Sandbox):
         (conf / "settings.json").write_text("{broken")
         self.wait_state(self.cli_json("start", *AGY_RUN, "--profile", "write", "x", env=env)["run_id"], env=env)
 
+    def test_a_sliver_left_is_not_used_up(self):
+        """PR① GPT review: 0.04% left rounds to 100.0% used, which must not refuse."""
+        path = self.root / "u.json"
+        usage_file(path, empty={("Gemini Models", "5h")})
+        answer = json.loads(path.read_text())
+        answer["command"]["data"]["groups"][0]["buckets"][1]["remaining_fraction"] = 0.0004
+        path.write_text(json.dumps(answer))
+        env = {"FAKE_AGY_USAGE_FILE": str(path)}
+        self.wait_state(self.cli_json("start", *AGY_RUN, "x", env=env)["run_id"], env=env)
+
+    def test_a_reading_from_a_failed_usage_call_refuses_nothing(self):
+        env = {"FAKE_AGY_USAGE_FILE": usage_file(self.root / "u.json", empty={("Gemini Models", "5h")}), "FAKE_AGY_USAGE_EXIT": "1"}
+        self.wait_state(self.cli_json("start", *AGY_RUN, "x", env=env)["run_id"], env=env)
+
+    def test_a_malformed_reading_is_unknown_not_a_crash(self):
+        path = self.root / "bad.json"
+        for bad in ({"command": {"data": {"groups": [None]}}}, {"command": {"data": {"groups": [{"name": "G", "description": 5, "buckets": [None, {"remaining_fraction": "x", "reset_time": 7}]}]}}}):
+            path.write_text(json.dumps(bad))
+            env = {"FAKE_AGY_USAGE_FILE": str(path)}
+            self.wait_state(self.cli_json("start", *AGY_RUN, "x", env=env)["run_id"], env=env)
+            q = self.cli_json("models", "--engine", "agy", env=env)["engines"]["agy"]["quota"]
+            self.assertEqual(q["state"], "unknown")
+            self.cli_json("doctor", "--engine", "agy", env=env)
+
+    def test_the_other_group_is_offered_only_on_a_reading_of_both_its_windows(self):
+        path = self.root / "u.json"
+        usage_file(path, empty={("Gemini Models", "5h")})
+        answer = json.loads(path.read_text())
+        answer["command"]["data"]["groups"][1]["buckets"] = []
+        path.write_text(json.dumps(answer))
+        out = self.cli_json("start", *AGY_RUN, "x", env={"FAKE_AGY_USAGE_FILE": str(path)}, expect=1)
+        self.assertNotIn("same_engine", out)
+
+    def test_the_same_engine_way_over_leaves_the_effort_to_the_model(self):
+        env = {"FAKE_AGY_USAGE_FILE": usage_file(self.root / "u.json", empty={("Claude and GPT models", "5h")})}
+        out = self.cli_json("start", "--engine", "agy", "--model", "claude-sonnet-5-5", "--effort", "low", "x", env=env, expect=1)
+        same = out["same_engine"]
+        self.assertIn("gemini-pro-orchestrator", same["models"], "a model of the group that takes no effort")
+        self.assertNotIn("--effort", same["instead"])
+        self.assertIn("--effort", same["why"])
+
     def test_an_unreadable_usage_refuses_nothing(self):
         self.wait_state(self.cli_json("start", *AGY_RUN, "x", env={"FAKE_AGY_USAGE": "fail"})["run_id"], env={"FAKE_AGY_USAGE": "fail"})
 

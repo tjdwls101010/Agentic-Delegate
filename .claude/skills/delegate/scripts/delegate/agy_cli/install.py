@@ -117,21 +117,27 @@ def _time(text):
 
 
 def parse_usage(answer):
-    """`/usage`'s groups in the skill's terms: per group its `name`, `models` (the display names its description lists) and `windows` (`window` 5h or weekly, `used_percent`, `resets_at` in epoch seconds — None for a bucket never used, whose reset is the epoch). None when the answer holds no groups."""
-    data = ((answer or {}).get("command") or {}).get("data") or {}
-    groups = data.get("groups")
-    if not isinstance(groups, list):
+    """`/usage`'s groups in the skill's terms: per group its `name`, `models` (the display names its description lists) and `windows` (`window` 5h or weekly, `used_percent`, `used_up` — decided on the fraction left, not the rounded percent —, `resets_at` in epoch seconds, None for a bucket never used, whose reset is the epoch). None when the answer holds no groups or is not the shape captured: a reading this skill cannot read is no reading."""
+    try:
+        groups = answer["command"]["data"]["groups"]
+        if not isinstance(groups, list):
+            return None
+        out = []
+        for g in groups:
+            desc = g.get("description")
+            names = desc.split(":", 1)[1] if isinstance(desc, str) and ":" in desc else ""
+            windows = []
+            for b in g.get("buckets") or []:
+                left = b.get("remaining_fraction")
+                if isinstance(left, bool) or not isinstance(left, (int, float)) or not isinstance(b.get("window"), str):
+                    return None
+                windows.append({"window": b["window"], "used_percent": round((1 - left) * 100, 1), "used_up": left <= 0, "resets_at": _time(b.get("reset_time")) if isinstance(b.get("reset_time"), str) else None})
+            if not isinstance(g.get("name"), str):
+                return None
+            out.append({"name": g["name"], "models": [n.strip() for n in names.split(",") if n.strip()], "windows": windows})
+        return out
+    except (AttributeError, KeyError, TypeError):
         return None
-    out = []
-    for g in groups:
-        desc = g.get("description") or ""
-        names = desc.split(":", 1)[1] if ":" in desc else ""
-        windows = []
-        for b in g.get("buckets") or []:
-            left = b.get("remaining_fraction")
-            windows.append({"window": b.get("window"), "used_percent": round((1 - left) * 100, 1) if isinstance(left, (int, float)) else None, "resets_at": _time(b.get("reset_time"))})
-        out.append({"name": g.get("name"), "models": [n.strip() for n in names.split(",") if n.strip()], "windows": windows})
-    return out
 
 
 def usage():
@@ -151,11 +157,11 @@ def usage():
     if "Authentication required" in out + err:
         return {"error": "agy is not logged in: `agy -p /usage` asked for a sign-in", "auth_required": True}
     try:
-        groups = parse_usage(json.loads(out))
+        groups = parse_usage(json.loads(out)) if code == 0 else None
     except ValueError:
         groups = None
     if groups is None:
-        why = "did not answer in time" if code is None else f"exited {code}"
+        why = "did not answer in time" if code is None else (f"exited {code}" if code else "answered in a shape this skill does not read")
         return {"error": f"agy -p /usage {why} without usage groups: {(err or out).strip()[-300:]}", "auth_required": False}
     return {"groups": groups}
 

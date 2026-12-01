@@ -18,7 +18,7 @@ It records every session (argv, cwd, environment, the stdin messages it read) un
 
 A model named in $FAKE_AGY_BAD_MODELS (comma-separated; default "no-such-model") gets the captured bad-model result with no init, and exit 1. SIGINT ends the turn with the captured interrupted result and exit 1. A message starting with `/` while --disable-slash-commands is absent ends the session with an ERROR result carrying the previous turn's answer, and exit 2.
 
-`agy models` prints $FAKE_AGY_MODELS_FILE or models.txt ($FAKE_AGY_MODELS=fail exits 1). `agy -p /usage --output-format json` prints $FAKE_AGY_USAGE_FILE or usage.json ($FAKE_AGY_USAGE=fail exits 1, =auth prints the sign-in prompt and waits). `agy --version` prints $FAKE_AGY_VERSION (default 1.5.20).
+`agy models` prints $FAKE_AGY_MODELS_FILE or models.txt ($FAKE_AGY_MODELS=fail exits 1). `agy -p /usage --output-format json` prints $FAKE_AGY_USAGE_FILE or usage.json ($FAKE_AGY_USAGE=fail exits 1, =auth prints the sign-in prompt and waits; $FAKE_AGY_USAGE_EXIT sets the exit code after printing). `agy --version` prints $FAKE_AGY_VERSION (default 1.5.20).
 """
 
 import copy
@@ -117,7 +117,7 @@ def main():
             time.sleep(60)
             return 1
         sys.stdout.write(Path(os.environ.get("FAKE_AGY_USAGE_FILE") or FIXTURES / "usage.json").read_text())
-        return 0
+        return int(os.environ.get("FAKE_AGY_USAGE_EXIT", "0"))
     if arg(argv, "--input-format") != "stream-json":
         sys.stderr.write(f"fake agy: unsupported call {argv}\n")
         return 2

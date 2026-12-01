@@ -443,7 +443,11 @@ def quota_view(report, models, model, credits, at=None):
     out_groups = [{"name": g["name"], "models": g["models"], "windows": g["windows"]} for g in groups]
 
     def full(g):
-        return [w for w in g["windows"] if (w.get("used_percent") or 0) >= 100 and w.get("resets_at") and w["resets_at"] > at]
+        return [w for w in g["windows"] if w.get("used_up") and w.get("resets_at") and w["resets_at"] > at]
+
+    def has_room(g):
+        # Room is claimed only on a reading of both windows, neither used up.
+        return {w["window"] for w in g["windows"]} >= {"5h", "weekly"} and not any(w.get("used_up") for w in g["windows"])
 
     display = None
     if model:
@@ -457,7 +461,7 @@ def quota_view(report, models, model, credits, at=None):
     g = matched[0]
     used_up = full(g)
     exhausted = bool(used_up) and credits == "off"
-    open_groups = [{"name": o["name"], "models": [by_name[n] for n in o["models"] if n in by_name]} for o in groups if o is not g and not full(o)]
+    open_groups = [{"name": o["name"], "models": [by_name[n] for n in o["models"] if n in by_name]} for o in groups if o is not g and has_room(o)]
     out = {**base, "state": "exhausted" if exhausted else "ok", "scope": g["name"], "groups": out_groups, "open_groups": [o for o in open_groups if o["models"]]}
     if exhausted:
         out["resets_at"] = max(w["resets_at"] for w in used_up)
@@ -481,7 +485,7 @@ def same_engine(q, cwd, profile, runs_dir):
     if not groups:
         return None
     g = groups[0]
-    return {"instead": invocation("start", "--engine", NAME, "--model", "<model>", "--effort", "<effort>", "--profile", profile or "<profile>", "--cwd", cwd, "<prompt>", *registry_args(runs_dir)), "group": g["name"], "models": g["models"], "why": f"agy's {g['name']} group has its own limits and is not used up; its models can be of another family than the one refused"}
+    return {"instead": invocation("start", "--engine", NAME, "--model", "<model>", "--profile", profile or "<profile>", "--cwd", cwd, "<prompt>", *registry_args(runs_dir)), "group": g["name"], "models": g["models"], "why": f"agy's {g['name']} group has its own limits and is not used up; its models can be of another family than the one refused. `instead` is a template: fill <model> with one of `models` and <prompt>, and add --effort for a model that takes one (`models --engine agy` lists them)"}
 
 
 def models():
