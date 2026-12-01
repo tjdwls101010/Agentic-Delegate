@@ -81,25 +81,37 @@ class AgySend(Sandbox):
 
 
 class GroupWaitPerMessage(Sandbox):
+    def test_a_blocked_turn_shows_while_a_later_turn_runs(self):
+        """PR② review: a turn an auto-denial ended is settled once another message follows it, so the group wait returns for it before the run's last turn ends."""
+        self.env["DELEGATE_TEST_TIMINGS"] = json.dumps({**FAST_TIMINGS, "stall": 60})
+        out = self.cli_json("batch", "--group", "one", "--engine", "agy", "--model", "gemini-4-hydrogen", "--effort", "low", "--task", "a [[fake:sleep:3]] [[fake:soft_deny]]", "--task", "b [[fake:sleep:60]]")
+        a = out["runs"][0]["run_id"]
+        self.cli_json("send", a, "then [[fake:sleep:25]] [[fake:reply:done]]")
+        began = time.time()
+        first = json.loads(self.cli("result", "--group", "one", "--wait", "--wait-timeout", "40", timeout=60).stdout.split("\n", 1)[0])
+        self.assertEqual(first["returned_because"], "attention")
+        self.assertLess(time.time() - began, 15, "it waited for the second turn")
+        self.assertEqual(self.status(a)["state"], "running")
+        self.cli_json("stop", "--group", "one")
+
     def test_a_second_blocked_turn_wakes_the_next_group_wait(self):
         """PR① third review (b): what was reported is the message, not the reason — a second turn an auto-denial ended is new."""
         self.env["DELEGATE_TEST_TIMINGS"] = json.dumps({**FAST_TIMINGS, "stall": 60})
-        out = self.cli_json("batch", "--group", "two", "--engine", "agy", "--model", "gemini-4-hydrogen", "--effort", "low", "--task", "a [[fake:sleep:3]] [[fake:soft_deny]]", "--task", "b [[fake:sleep:45]]")
+        out = self.cli_json("batch", "--group", "two", "--engine", "agy", "--model", "gemini-4-hydrogen", "--effort", "low", "--task", "a [[fake:sleep:3]] [[fake:soft_deny]]", "--task", "b [[fake:sleep:60]]")
         a = out["runs"][0]["run_id"]
-        sent = self.cli_json("send", a, "again [[fake:sleep:4]] [[fake:soft_deny]]")
-        first = json.loads(self.cli("result", "--group", "two", "--wait", "--wait-timeout", "30", timeout=60).stdout.split("\n", 1)[0])
-        self.assertEqual(first["returned_because"], "attention")
+        sent = self.cli_json("send", a, "again [[fake:sleep:10]] [[fake:soft_deny]]")
+
         def blocked(h):
             return [u for m in h["attention"] or [] for x in m["attention"] if x["reason"] == "possibly_blocked" for u in x["uuids"]]
-        got = blocked(first)
-        if sent["message_uuid"] not in got:
-            second = json.loads(self.cli("result", "--group", "two", "--wait", "--wait-timeout", "30", timeout=60).stdout.split("\n", 1)[0])
-            self.assertEqual(second["returned_because"], "attention", second)
-            self.assertEqual(blocked(second), [sent["message_uuid"]], "only the message no wait reported")
+
+        first = json.loads(self.cli("result", "--group", "two", "--wait", "--wait-timeout", "30", timeout=60).stdout.split("\n", 1)[0])
+        self.assertEqual((first["returned_because"], sent["message_uuid"] in blocked(first)), ("attention", False), "the first turn's, before the second ends")
+        second = json.loads(self.cli("result", "--group", "two", "--wait", "--wait-timeout", "30", timeout=60).stdout.split("\n", 1)[0])
+        self.assertEqual(second["returned_because"], "attention", second)
+        self.assertEqual(blocked(second), [sent["message_uuid"]], "only the message no wait reported")
         third = json.loads(self.cli("result", "--group", "two", "--wait", "--wait-timeout", "3", timeout=60).stdout.split("\n", 1)[0])
         self.assertEqual(third["returned_because"], "timeout")
         self.cli_json("stop", "--group", "two")
-
 
 class SlashCommandsOff(Sandbox):
     def test_every_session_turns_them_off(self):

@@ -197,6 +197,8 @@ def send_instead(run_id, meta, runs_dir):
         newest = reap(newest_dir) if newest_dir else meta
         if newest.get("run_id") != run_id and is_live(newest):
             return {**live_instead(newest["run_id"], newest, runs_dir), "why": f"run {run_id} has ended, but its conversation goes on in the live run {newest['run_id']}"}
+        if not meta.get("native_id"):
+            return {"instead": invocation("status", "--run", run_id, *extra), "why": "the run ended before agy named its conversation, so there is nothing to resume: its status says why it failed; start a new run with the message"}
         return {"instead": invocation("resume", run_id, "<message>", *extra), "why": "the run has ended; resume continues its conversation"}
     return {"instead": invocation("result", "--run", run_id, "--wait", *extra), "or": f"{invocation('stop', '--run', run_id, *extra)}, then resume", "why": "the run no longer reads messages: every message it took has its answer, or its supervisor is gone"}
 
@@ -207,6 +209,8 @@ def send(run_dir, meta, message, *, interrupt, runs_dir):
 
     run_id = meta["run_id"]
     extra = registry_args(runs_dir)
+    if meta.get("state") in TERMINAL or not meta.get("stdin_open") or not supervisor_alive(meta):
+        raise Refusal(f"run {run_id} is {meta.get('state')} and no longer reads messages", run_id=run_id, state=meta.get("state"), **send_instead(run_id, meta, runs_dir))
     if interrupt:
         raise Refusal(f"run {run_id} is an agy run, which cannot end a turn for a message", run_id=run_id, state=meta.get("state"), instead=invocation("result", "--run", run_id, "--wait", *extra), **{"or": f"{invocation('stop', '--run', run_id, *extra)}, then {invocation('resume', run_id, '<message>', *extra)}"}, why="agy runs a message only after the turn under way ends; send it without --interrupt to have it run next, or stop the turn (the conversation stays resumable) and resume with it")
     if meta.get("state") in TERMINAL or not meta.get("stdin_open") or not supervisor_alive(meta):
@@ -392,7 +396,11 @@ def view(run_dir, meta):
     messages = meta.get("messages") or []
     blocked = [messages[n - 1]["uuid"] if n - 1 < len(messages) else f"turn {n}" for n in blocked_turns(summary)]
     # agy answers the messages written to it one turn each, in order: the n-th result is the n-th written message's.
-    written = [m for m in messages if m.get("after_line") is not None]
+    # Written in full: a message whose write has not finished has no turn yet.
+    written = [m for m in messages if m.get("delivered_at") is not None]
+    handed = sum(1 for m in messages if m.get("after_line") is not None)
+    # A blocked turn is settled once the answer is decided or another message follows it; until then the run may be about to end on it.
+    settled_blocked = [messages[n - 1]["uuid"] for n in blocked_turns(summary) if n - 1 < len(messages) and (decided or n < handed)]
     ok = {n for n, r in enumerate(summary["results"]) if r["status"] == "SUCCESS"}
     answered_idx = max(ok) if ok else None
     # Unanswered: a written message whose turn ended without SUCCESS, and, once the answer is decided, every one still without a result.
@@ -452,7 +460,7 @@ def view(run_dir, meta):
         "header": header,
         "row": row,
         "native_id": summary["conversation_id"],
-        "_blocked": blocked,
+        "_blocked": settled_blocked,
     }
 
 
@@ -462,8 +470,8 @@ def attention(meta, v, at):
     out = []
     if meta.get("state") == "finishing" and meta.get("finishing_since") and at - meta["finishing_since"] >= t["finishing_attention"]:
         out.append({"reason": "finishing", "since": iso(meta["finishing_since"]), "note": "the answer is in; agy is still running a background task of the turn"})
-    # Once the answer is decided: agy's result comes a moment before its session ends, and a wait that returned on it then would print a run still running.
-    if v["_blocked"] and v["decided"]:
+    # Once settled: agy's result comes a moment before its session ends, and a wait that returned on the run's last turn then would print a run still running.
+    if v["_blocked"]:
         out.append({"reason": "possibly_blocked", "uuids": v["_blocked"], "note": BLOCKED_NOTE})
     return out
 
